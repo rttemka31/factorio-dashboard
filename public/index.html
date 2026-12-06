@@ -1,0 +1,803 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factorio Dashboard</title>
+<style>
+  :root {
+    --bg: #1b1a19; --panel: #2b2927; --card: #252321; --row: #312f2c; --line: #3d3a36;
+    --text: #e8e2d6; --muted: #9b958a; --accent: #f0a63a;
+    --good: #7fcf5a; --warn: #f0c93a; --bad: #ff6a55;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header {
+    position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+    padding: 14px 24px; background: var(--panel); border-bottom: 2px solid #000;
+  }
+  h1 { margin: 0 12px 0 0; font-size: 21px; color: var(--accent); }
+  h2 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  select, input[type=search], .btn {
+    background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 8px 12px; font: inherit;
+  }
+  .btn { cursor: pointer; }
+  .btn:hover { border-color: var(--accent); }
+  input[type=search] { width: 260px; }
+  .seg { display: flex; }
+  .seg button {
+    background: var(--bg); color: var(--muted); border: 1px solid var(--line); border-left: none; padding: 8px 18px; font: inherit; cursor: pointer;
+  }
+  .seg button:first-child { border-left: 1px solid var(--line); border-radius: 5px 0 0 5px; }
+  .seg button:last-child { border-radius: 0 5px 5px 0; }
+  .seg button.active { background: var(--accent); color: #000; border-color: var(--accent); }
+  label { color: var(--muted); display: flex; gap: 8px; align-items: center; cursor: pointer; }
+  input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+  .header-right { margin-left: auto; display: flex; gap: 14px; align-items: center; position: relative; }
+  #status { color: var(--muted); font-size: 15px; }
+  #status.ok::before, #status.stale::before { content: "●"; margin-right: 6px; }
+  #status.ok::before { color: var(--good); }
+  #status.stale::before { color: var(--bad); }
+  #phone-box {
+    position: absolute; right: 0; top: calc(100% + 10px); z-index: 3; width: 320px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.5);
+  }
+  #phone-box .url { display: block; margin-top: 8px; font-size: 18px; color: var(--accent); user-select: all; word-break: break-all; }
+
+  /* Layout: item list on the left, power and research cards pinned on the right */
+  main {
+    display: grid; grid-template-columns: minmax(0, 1fr) clamp(460px, 30vw, 620px); grid-template-areas: "list side";
+    gap: 28px; align-items: start; padding: 20px 24px; max-width: 2200px;
+  }
+  .list-area { grid-area: list; }
+  .sidebar {
+    grid-area: side; display: flex; flex-direction: column; gap: 20px;
+    position: sticky; top: 88px; max-height: calc(100vh - 108px); overflow-y: auto;
+  }
+  /* Narrow window: cards go above the list */
+  @media (max-width: 1100px) {
+    main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "side" "list"; }
+    .sidebar {
+      position: static; max-height: none; overflow: visible;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); align-items: start;
+    }
+  }
+
+  /* Cards */
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 20px 22px; }
+  .big { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .sub { color: var(--muted); font-size: 15px; }
+  .bar { height: 12px; background: var(--bg); border-radius: 6px; overflow: hidden; margin: 12px 0 8px; }
+  .bar > div { height: 100%; background: var(--good); transition: width .4s; }
+  .bar.warn > div { background: var(--warn); }
+  .bar.bad > div { background: var(--bad); }
+  .alert { margin-top: 10px; padding: 8px 12px; border-radius: 5px; background: rgba(255,106,85,.15); color: var(--bad); font-weight: 600; }
+  .list { margin-top: 18px; display: grid; gap: 10px; }
+  .list-row { display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center; font-size: 15px; }
+  .list-row .mini { grid-column: 2 / 4; height: 5px; background: var(--bg); border-radius: 3px; margin-top: -6px; }
+  .list-row .mini > div { height: 100%; background: var(--accent); border-radius: 3px; }
+  .num { font-variant-numeric: tabular-nums; }
+  .research-head { display: flex; gap: 16px; align-items: center; }
+  .tech-icon { display: inline-block; width: 64px; height: 64px; flex: none; background: no-repeat 0 0 / auto 64px; border-radius: 5px; }
+  .tech-name { font-size: 21px; font-weight: 600; }
+  .packs { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 16px; }
+  .pack { display: flex; align-items: center; gap: 10px; font-size: 16px; }
+  .pack-rate { font-size: 14px; color: var(--muted); }
+  .queue { display: flex; gap: 8px; margin-top: 16px; align-items: center; }
+  .queue .tech-icon { width: 44px; height: 44px; background-size: auto 44px; }
+
+  /* Charts */
+  .chart { display: block; width: 100%; height: auto; margin-top: 14px; }
+  .chart text { fill: var(--muted); font-size: 13px; font-family: inherit; }
+  .chart .grid { stroke: var(--line); stroke-width: 1; }
+  .spark { display: block; }
+  .legend { display: flex; gap: 18px; margin-top: 6px; font-size: 14px; color: var(--muted); }
+  .legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+
+  /* Table */
+  .toolbar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-bottom: 10px; }
+  table { width: 100%; border-collapse: collapse; }
+  th {
+    text-align: right; color: var(--muted); font-weight: 600; padding: 10px 14px; border-bottom: 1px solid var(--line);
+    user-select: none; white-space: nowrap;
+  }
+  th[data-key] { cursor: pointer; }
+  th:first-child { text-align: left; }
+  th.sorted { color: var(--accent); }
+  td { padding: 8px 14px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+  td:first-child { text-align: left; }
+  tbody tr[data-key] { cursor: pointer; }
+  tr.alt td { background: rgba(255, 255, 255, .035); }
+  tr[data-key]:hover td, tr.open td { background: var(--row); }
+  tr.detail td { background: var(--card); padding: 4px 18px 18px; text-align: left; }
+  tr.cat td {
+    padding: 22px 14px 8px; background: none; border-bottom: 2px solid var(--line);
+    color: var(--accent); font-weight: 600; font-size: 15px; text-transform: uppercase; letter-spacing: .06em;
+  }
+  tr.cat .count { color: var(--muted); font-weight: 400; margin-left: 8px; }
+  th.trend, td.trend { width: 136px; }
+  .name { display: flex; align-items: center; gap: 12px; }
+  .star {
+    background: none; border: none; padding: 0 2px; font-size: 20px; line-height: 1; cursor: pointer; color: var(--line);
+  }
+  .star:hover { color: var(--muted); }
+  .star.on { color: var(--accent); }
+  .icon { display: inline-block; width: 36px; height: 36px; flex: none; background: no-repeat 0 0 / auto 36px; }
+  .icon.small { width: 32px; height: 32px; background-size: auto 32px; }
+  .pos { color: var(--good); }
+  .neg { color: var(--bad); }
+  .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+  code { color: var(--accent); }
+
+  /* Phone */
+  @media (max-width: 700px) {
+    body { font-size: 15px; }
+    header { position: static; padding: 10px 12px; gap: 10px; }
+    h1 { font-size: 17px; margin-right: 0; }
+    .header-right { margin-left: 0; width: 100%; justify-content: space-between; }
+    #status { font-size: 13px; }
+    #phone-box { left: 0; right: auto; width: 100%; }
+    main { padding: 12px; gap: 16px; }
+    .card { padding: 16px; }
+    .big { font-size: 28px; }
+    .seg button { padding: 8px 12px; }
+    input[type=search] { width: 100%; }
+    th, td { padding: 7px 6px; }
+    th { white-space: normal; font-size: 13px; }
+    th.trend, td.trend { display: none; }
+    .icon { width: 28px; height: 28px; background-size: auto 28px; }
+    .name { gap: 8px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Factorio Dashboard</h1>
+  <select id="surface" data-i18n-title="surface"></select>
+  <div class="seg" id="periods" data-i18n-title="periodHint">
+    <button data-period="m1" class="active" data-i18n="m1"></button>
+    <button data-period="m10" data-i18n="m10"></button>
+    <button data-period="h1" data-i18n="h1"></button>
+  </div>
+  <div class="header-right">
+    <span id="status"></span>
+    <button class="btn" id="phone-btn" data-i18n-title="phoneHint">
+      <svg width="14" height="20" viewBox="0 0 14 20" fill="none" stroke="currentColor" stroke-width="1.8" style="display:block">
+        <rect x="1" y="1" width="12" height="18" rx="2.5"/><line x1="5.5" y1="15.5" x2="8.5" y2="15.5"/>
+      </svg>
+    </button>
+    <select id="lang" title="Language / Язык">
+      <option value="ru">RU</option>
+      <option value="en">EN</option>
+    </select>
+    <div id="phone-box" hidden></div>
+  </div>
+</header>
+<main>
+  <aside class="sidebar">
+    <section class="card" id="power"></section>
+    <section class="card" id="research"></section>
+  </aside>
+
+  <section class="list-area">
+    <div class="toolbar">
+      <div class="seg" id="tabs">
+        <button data-tab="items" class="active" data-i18n="items"></button>
+        <button data-tab="fluids" data-i18n="fluids"></button>
+        <button data-tab="machine" data-i18n="machine" data-i18n-title="machineHint"></button>
+      </div>
+      <input id="search" type="search" data-i18n-placeholder="search">
+      <label><input id="deficit" type="checkbox"> <span data-i18n="deficit"></span></label>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th data-key="name" data-i18n="colName"></th>
+          <th class="trend" data-i18n="colTrend"></th>
+          <th data-key="p" data-i18n="colProduced"></th>
+          <th data-key="c" data-i18n="colConsumed"></th>
+          <th data-key="b" data-i18n="colBalance"></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty" class="empty" hidden></div>
+  </section>
+</main>
+<script>
+  const POLL_MS = 2000;
+  const HISTORY_MS = 10000;
+  const STALE_MS = 15000; // the mod writes every 5 s
+
+  // ---------- interface texts ----------
+  const UI = {
+    ru: {
+      surface: 'Поверхность', periodHint: 'Значения — среднее за выбранный период, в минуту',
+      m1: '1 мин', m10: '10 мин', h1: '1 час',
+      items: 'Предметы', fluids: 'Жидкости', machine: 'Только машины',
+      machineHint: 'Предметы, которые нельзя скрафтить вручную — только в машинах',
+      search: 'Поиск…', deficit: 'Только дефицит',
+      colName: 'Название', colTrend: 'За 30 мин', colProduced: 'Произведено / мин', colConsumed: 'Потреблено / мин', colBalance: 'Баланс / мин',
+      favorites: '★ Избранное', allOthers: 'Остальное', favAdd: 'Добавить в избранное', favRemove: 'Убрать из избранного',
+      categories: {
+        resources: 'Ресурсы', materials: 'Материалы', components: 'Компоненты', science: 'Наука', planets: 'С других планет',
+        logistics: 'Логистика', production: 'Производство', space: 'Космос', combat: 'Военное', other: 'Прочее',
+      },
+      power: 'Электричество', noNetwork: 'На этой поверхности нет электросети.',
+      avgUse: (now) => `потребление в среднем · сейчас ${now}`,
+      noGenerators: 'Генераторы не найдены (данные обновляются раз в минуту)',
+      load: (pct, cap) => `Загрузка ${pct}% от ${cap}`, solar: (w) => ` (солнце ${w} — днём)`,
+      shortage: 'Не хватает мощности — ставь ещё генераторы', producedBy: 'Вырабатывают',
+      use: 'Потребление', capacity: 'Макс. мощность',
+      research: 'Исследование', noResearch: 'Ничего не исследуется. Нажми <code>T</code> в игре и выбери технологию.',
+      units: (n) => `${n} единиц`, etaCalc: 'считаю время…', etaStalled: 'стоит — нет научных пакетов?', etaLeft: (d) => `осталось ≈ ${d}`,
+      next: 'Дальше:', perMin: 'в мин',
+      packHint: (n) => `${n}: израсходовано / нужно для исследования; ниже — произведено / потреблено в минуту`,
+      packRateHint: (n) => `${n}: произведено / потреблено в минуту`,
+      produced: 'Произведено', consumed: 'Потреблено', perMinute: 'в минуту',
+      ago30: '30 мин назад', ago15: '15 мин', now: 'сейчас', noHistory: 'История копится — график появится через минуту.',
+      updated: (s, gt) => `Обновлено ${s} с назад · время игры ${gt}`, paused: (gt) => `Игра на паузе или закрыта · время игры ${gt}`,
+      noData: 'Нет данных от игры', serverDown: 'Сервер недоступен',
+      noFile: (p) => `Файл статистики ещё не создан.<br>Запусти игру с модом <code>factorio-dashboard</code> и подожди 5 секунд.<br><small>${p}</small>`,
+      noProduction: 'Пока нет данных о производстве. Поставь что-нибудь производить в игре.',
+      notFound: 'Ничего не найдено.', nothingInPeriod: 'За этот период здесь ничего не производилось.',
+      needMod: 'Для этой вкладки нужен мод версии 0.3.0 — перезапусти Факторио.',
+      phoneHint: 'Открыть дашборд с телефона',
+      phoneText: 'Открой этот адрес в браузере телефона. Телефон должен быть в той же Wi-Fi сети, что и компьютер.',
+      phoneNone: 'Не нашёл адрес компьютера в локальной сети. Проверь, что компьютер подключён к Wi-Fi или роутеру.',
+      watts: ['ГВт', 'МВт', 'кВт', 'Вт'], hours: 'ч', minutes: 'мин', seconds: 'с', gameTime: (h, m) => `${h}ч ${m}м`,
+    },
+    en: {
+      surface: 'Surface', periodHint: 'Values are averages over the selected period, per minute',
+      m1: '1 min', m10: '10 min', h1: '1 hour',
+      items: 'Items', fluids: 'Fluids', machine: 'Machine only',
+      machineHint: 'Items that can\'t be crafted by hand — only in machines',
+      search: 'Search…', deficit: 'Deficit only',
+      colName: 'Name', colTrend: 'Last 30 min', colProduced: 'Produced / min', colConsumed: 'Consumed / min', colBalance: 'Balance / min',
+      favorites: '★ Favorites', allOthers: 'Everything else', favAdd: 'Add to favorites', favRemove: 'Remove from favorites',
+      categories: {
+        resources: 'Resources', materials: 'Materials', components: 'Intermediates', science: 'Science', planets: 'Other planets',
+        logistics: 'Logistics', production: 'Production', space: 'Space', combat: 'Combat', other: 'Other',
+      },
+      power: 'Electricity', noNetwork: 'There is no electric network on this surface.',
+      avgUse: (now) => `average consumption · now ${now}`,
+      noGenerators: 'No generators found (refreshed once a minute)',
+      load: (pct, cap) => `Load ${pct}% of ${cap}`, solar: (w) => ` (solar ${w} — daytime)`,
+      shortage: 'Not enough power — build more generators', producedBy: 'Produced by',
+      use: 'Consumption', capacity: 'Max output',
+      research: 'Research', noResearch: 'Nothing is being researched. Press <code>T</code> in game and pick a technology.',
+      units: (n) => `${n} units`, etaCalc: 'estimating…', etaStalled: 'stalled — out of science packs?', etaLeft: (d) => `≈ ${d} left`,
+      next: 'Next:', perMin: 'per min',
+      packHint: (n) => `${n}: used / required for the research; below — produced / consumed per minute`,
+      packRateHint: (n) => `${n}: produced / consumed per minute`,
+      produced: 'Produced', consumed: 'Consumed', perMinute: 'per minute',
+      ago30: '30 min ago', ago15: '15 min', now: 'now', noHistory: 'Collecting history — the chart will appear in a minute.',
+      updated: (s, gt) => `Updated ${s} s ago · game time ${gt}`, paused: (gt) => `Game paused or closed · game time ${gt}`,
+      noData: 'No data from the game', serverDown: 'Server unavailable',
+      noFile: (p) => `The stats file hasn't been created yet.<br>Start the game with the <code>factorio-dashboard</code> mod and wait 5 seconds.<br><small>${p}</small>`,
+      noProduction: 'No production data yet. Build something that produces items.',
+      notFound: 'Nothing found.', nothingInPeriod: 'Nothing was produced here during this period.',
+      needMod: 'This tab needs mod version 0.3.0 — restart Factorio.',
+      phoneHint: 'Open the dashboard on a phone',
+      phoneText: 'Open this address in your phone\'s browser. The phone must be on the same Wi-Fi network as this computer.',
+      phoneNone: 'Couldn\'t find this computer\'s local network address. Check that it\'s connected to Wi-Fi or a router.',
+      watts: ['GW', 'MW', 'kW', 'W'], hours: 'h', minutes: 'min', seconds: 's', gameTime: (h, m) => `${h}h ${m}m`,
+    },
+  };
+
+  const savedLang = localStorage.getItem('fd-lang');
+  const state = {
+    lang: UI[savedLang] ? savedLang : (navigator.language || '').startsWith('ru') ? 'ru' : 'en',
+    data: null, locale: null, history: null, historySurface: null, historyAt: 0,
+    surface: null, period: 'm1', tab: 'items',
+    sortKey: 'p', sortDir: -1, search: '', deficitOnly: false,
+    favorites: new Set(JSON.parse(localStorage.getItem('fd-favorites') || '[]')),
+    expanded: null, // "item:iron-plate" of the row with the open chart
+  };
+  const researchSamples = []; // {key, tick, progress} for the ETA estimate
+  const $ = (id) => document.getElementById(id);
+
+  function t(key, ...args) {
+    const v = UI[state.lang][key] ?? UI.ru[key];
+    return typeof v === 'function' ? v(...args) : v;
+  }
+
+  function applyStaticTexts() {
+    document.documentElement.lang = state.lang;
+    document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle); });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
+    $('lang').value = state.lang;
+  }
+
+  // ---------- formatting ----------
+  const prettyName = (n) => n.charAt(0).toUpperCase() + n.slice(1).replace(/-/g, ' ');
+  const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+  const icon = (name, cls = '') => `<span class="icon ${cls}" style="background-image:url('/icons/${escapeHtml(name)}')"></span>`;
+  const techIcon = (name) => `<span class="tech-icon" style="background-image:url('/icons/tech/${escapeHtml(name)}')"></span>`;
+  const numLocale = () => (state.lang === 'ru' ? 'ru' : 'en');
+
+  function fmt(v) {
+    const abs = Math.abs(v);
+    if (abs >= 1e6) return (v / 1e6).toFixed(1) + 'M';
+    if (abs >= 1e4) return (v / 1e3).toFixed(1) + 'k';
+    if (abs >= 100) return v.toFixed(0);
+    return v.toFixed(1);
+  }
+
+  function fmtW(w) {
+    const [gw, mw, kw, wt] = t('watts');
+    for (const [k, u] of [[1e9, gw], [1e6, mw], [1e3, kw]]) if (w >= k) return (w / k).toFixed(w / k >= 100 ? 0 : 1) + ' ' + u;
+    return Math.round(w) + ' ' + wt;
+  }
+
+  function fmtDuration(sec) {
+    sec = Math.round(sec);
+    const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+    if (h) return `${h} ${t('hours')} ${m} ${t('minutes')}`;
+    if (m) return `${m} ${t('minutes')} ${String(s).padStart(2, '0')} ${t('seconds')}`;
+    return `${s} ${t('seconds')}`;
+  }
+
+  // ---------- names (from the game's locale files, English-ish fallback) ----------
+  const LOOKUP_ORDER = {
+    item: ['item', 'entity', 'equipment', 'fluid'],
+    fluid: ['fluid', 'item'],
+    entity: ['entity', 'item', 'equipment'],
+  };
+
+  function trName(name, kind = 'item') {
+    const loc = state.locale;
+    if (loc) {
+      for (const section of LOOKUP_ORDER[kind]) {
+        const v = loc[section]?.[name];
+        if (v) return v;
+      }
+      // Barrels are named by the game as "<fluid> (бочка)" / "<fluid> barrel"
+      const barrel = name.match(/^(.+)-barrel$/);
+      if (barrel && loc.fluid?.[barrel[1]] && loc.item?.['filled-barrel']) {
+        return loc.item['filled-barrel'].replace('__1__', loc.fluid[barrel[1]]);
+      }
+    }
+    return prettyName(name);
+  }
+
+  const surfaceName = (name) => state.locale?.space_location?.[name] || prettyName(name);
+
+  // Tech "mining-productivity-3" at level 5 -> "Продуктивность добычи 5"
+  function techTitle(name, level) {
+    const loc = state.locale?.technology || {};
+    const base = name.replace(/-\d+$/, '');
+    if (base !== name || level > 1) return `${loc[base] || loc[name] || prettyName(base)} ${level}`;
+    return loc[name] || prettyName(name);
+  }
+
+  // Rate pair [produced, consumed] for the selected period (also reads the old v0.1 format)
+  function rate(entry) {
+    if (!entry) return null;
+    if (entry[state.period]) return entry[state.period];
+    if (state.period === 'm1' && entry.p !== undefined) return [entry.p, entry.c];
+    return null;
+  }
+
+  // Table categories, in display order. Built from the in-game item group / subgroup.
+  const CATEGORIES = ['resources', 'materials', 'components', 'science', 'planets', 'logistics', 'production', 'space', 'combat', 'other'];
+  const SUBGROUP_CATEGORY = {
+    'raw-resource': 'resources',
+    'raw-material': 'materials',
+    'uranium-processing': 'materials',
+    'science-pack': 'science',
+    'vulcanus-processes': 'planets',
+    'fulgora-processes': 'planets',
+    'aquilo-processes': 'planets',
+    'agriculture-processes': 'planets',
+    'agriculture-products': 'planets',
+  };
+  const GROUP_CATEGORY = {
+    'intermediate-products': 'components',
+    'logistics': 'logistics',
+    'production': 'production',
+    'space': 'space',
+    'combat': 'combat',
+  };
+
+  function categoryOf(group) {
+    if (!Array.isArray(group)) return 'other';
+    const [groupName, subgroup] = group;
+    return SUBGROUP_CATEGORY[subgroup] || GROUP_CATEGORY[groupName] || 'other';
+  }
+
+  // Lua empty tables come out as {} instead of []
+  const asArray = (v) => Array.isArray(v) ? v : [];
+
+  // ---------- charts (inline SVG) ----------
+  function linePath(values, max, x0, x1, y0, y1) {
+    let d = '', pen = false;
+    const n = values.length;
+    values.forEach((v, i) => {
+      if (v == null) { pen = false; return; }
+      const x = x0 + (n > 1 ? i / (n - 1) : 0) * (x1 - x0);
+      const y = y1 - (v / max) * (y1 - y0);
+      d += (pen ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+      pen = true;
+    });
+    return d;
+  }
+
+  // series: [{values, color, dash?}]
+  function sparkline(series) {
+    const all = series.flatMap((s) => s.values).filter((v) => v != null);
+    if (!all.length) return '';
+    const max = Math.max(...all) || 1;
+    const w = 120, h = 32;
+    return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${series.map((s) =>
+      `<path d="${linePath(s.values, max, 1, w - 1, 3, h - 3)}" fill="none" stroke="${s.color}" stroke-width="1.6" stroke-linejoin="round" opacity="${s.opacity ?? 1}"/>`).join('')}</svg>`;
+  }
+
+  function chart(series, { w = 800, h = 200, fmtValue = fmt } = {}) {
+    const all = series.flatMap((s) => s.values).filter((v) => v != null);
+    if (!all.length) return `<div class="sub" style="margin-top:12px">${t('noHistory')}</div>`;
+    const max = Math.max(...all) * 1.1 || 1;
+    const left = 78, right = 10, top = 10, bottom = 26;
+    const grid = [1, 0.5, 0].map((f) => {
+      const y = top + (1 - f) * (h - top - bottom);
+      return `<line class="grid" x1="${left}" x2="${w - right}" y1="${y}" y2="${y}"/>`
+        + `<text x="${left - 10}" y="${y + 4}" text-anchor="end">${fmtValue(max * f)}</text>`;
+    }).join('');
+    const xLabels = [[left, 'start', t('ago30')], [(left + w - right) / 2, 'middle', t('ago15')], [w - right, 'end', t('now')]]
+      .map(([x, anchor, text]) => `<text x="${x}" y="${h - 6}" text-anchor="${anchor}">${text}</text>`).join('');
+    const lines = series.map((s) => `<path d="${linePath(s.values, max, left, w - right, top, h - bottom)}" fill="none"
+      stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" ${s.dash ? 'stroke-dasharray="6 5"' : ''}/>`).join('');
+    const legend = series.map((s) => `<span><i style="background:${s.color}"></i>${s.label}</span>`).join('');
+    return `<svg class="chart" viewBox="0 0 ${w} ${h}">${grid}${xLabels}${lines}</svg><div class="legend">${legend}</div>`;
+  }
+
+  function itemHistory(kind, name) {
+    if (state.historySurface !== state.surface) return null;
+    return state.history?.[kind]?.[name] || null;
+  }
+
+  // ---------- rendering ----------
+  function setStatus(text, cls) {
+    $('status').textContent = text;
+    $('status').className = cls || '';
+  }
+
+  function currentSurface() {
+    return state.data?.surfaces?.[state.surface] || null;
+  }
+
+  function renderSurfaces() {
+    const names = Object.keys(state.data.surfaces || {});
+    if (!names.includes(state.surface)) state.surface = names.includes('nauvis') ? 'nauvis' : names[0] || null;
+    const select = $('surface');
+    const options = names.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(surfaceName(n))}</option>`).join('');
+    if (select.dataset.options !== options) {
+      select.innerHTML = options;
+      select.dataset.options = options;
+    }
+    select.value = state.surface || '';
+  }
+
+  function renderPower() {
+    const power = currentSurface()?.power || {};
+    const period = power[state.period];
+    const el = $('power');
+    if (!period) {
+      el.innerHTML = `<h2>${t('power')}</h2><div class="sub">${t('noNetwork')}</div>`;
+      return;
+    }
+
+    const capacity = (power.capacity || 0) + (power.solar || 0);
+    const nowUse = power.now ? power.now[1] : period.c;
+    const load = capacity > 0 ? nowUse / capacity : null;
+    const loadCls = load === null ? '' : load >= 0.97 ? 'bad' : load >= 0.85 ? 'warn' : '';
+
+    const consumers = Object.entries(period.consumers || {}).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]);
+    const top = consumers.slice(0, 6);
+    const max = top.length ? top[0][1] : 1;
+    const producers = Object.entries(period.producers || {}).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
+
+    const hist = state.historySurface === state.surface ? state.history?.power : null;
+    const powerChart = hist ? chart([
+      { values: hist.use, color: 'var(--accent)', label: t('use') },
+      { values: hist.cap, color: 'var(--muted)', label: t('capacity'), dash: true },
+    ], { w: 520, h: 170, fmtValue: fmtW }) : '';
+
+    el.innerHTML = `
+      <h2>${t('power')}</h2>
+      <div class="big">${fmtW(period.c)}</div>
+      <div class="sub">${t('avgUse', fmtW(nowUse))}</div>
+      ${load === null ? `<div class="sub" style="margin-top:10px">${t('noGenerators')}</div>` : `
+        <div class="bar ${loadCls}"><div style="width:${Math.min(100, load * 100).toFixed(1)}%"></div></div>
+        <div class="sub">${t('load', (load * 100).toFixed(0), fmtW(capacity))}${power.solar > 0 ? t('solar', fmtW(power.solar)) : ''}</div>
+        ${loadCls === 'bad' ? `<div class="alert">${t('shortage')}</div>` : ''}`}
+      ${powerChart}
+      <div class="list">
+        ${top.map(([name, w]) => `
+          <div class="list-row">${icon(name, 'small')}<span>${escapeHtml(trName(name, 'entity'))}</span><span class="num">${fmtW(w)}</span>
+            <div class="mini"><div style="width:${(w / max * 100).toFixed(1)}%"></div></div></div>`).join('')}
+      </div>
+      ${producers.length ? `<div class="sub" style="margin-top:12px">${t('producedBy')}: ${producers.map(([n, w]) => `${escapeHtml(trName(n, 'entity'))} ${fmtW(w)}`).join(' · ')}</div>` : ''}`;
+  }
+
+  function trackResearch(r, tick) {
+    if (!r) { researchSamples.length = 0; return; }
+    const key = r.name + ':' + r.level;
+    let last = researchSamples[researchSamples.length - 1];
+    if (last && (last.key !== key || r.progress < last.progress)) { researchSamples.length = 0; last = null; }
+    if (!last || last.tick !== tick) researchSamples.push({ key, tick, progress: r.progress });
+    while (researchSamples.length > 24) researchSamples.shift(); // ~2 minutes of samples
+  }
+
+  // Seconds left, Infinity if stalled, null if not enough data yet
+  function researchEta(r) {
+    const first = researchSamples[0], last = researchSamples[researchSamples.length - 1];
+    if (!first || last.tick - first.tick < 600) return null; // need at least 10 s of game time
+    const perTick = (last.progress - first.progress) / (last.tick - first.tick);
+    if (perTick <= 0) return Infinity;
+    return (1 - r.progress) / perTick / 60;
+  }
+
+  function renderResearch() {
+    const r = state.data.research;
+    const el = $('research');
+    if (!r) {
+      el.innerHTML = `<h2>${t('research')}</h2><div class="sub">${t('noResearch')}</div>`;
+      return;
+    }
+
+    const eta = researchEta(r);
+    const etaText = eta === null ? t('etaCalc') : eta === Infinity ? t('etaStalled') : t('etaLeft', fmtDuration(eta));
+    const items = currentSurface()?.items || {};
+    const packs = asArray(r.ingredients).map((ingredient) => {
+      // v0.3+: {name, amount}; older mod versions sent just the name
+      const name = typeof ingredient === 'string' ? ingredient : ingredient.name;
+      const title = escapeHtml(trName(name));
+      const [p, c] = rate(items[name]) || [0, 0];
+      const rateLine = `<span class="num ${p < c ? 'neg' : ''}">${fmt(p)} / ${fmt(c)} ${t('perMin')}</span>`;
+      if (typeof ingredient === 'string') {
+        return `<div class="pack" title="${t('packRateHint', title)}">${icon(name, 'small')}${rateLine}</div>`;
+      }
+      const total = ingredient.amount * r.units;
+      const used = Math.min(total, Math.floor(total * r.progress));
+      return `<div class="pack" title="${t('packHint', title)}">
+        ${icon(name, 'small')}
+        <div><div class="num">${used.toLocaleString(numLocale())} / ${total.toLocaleString(numLocale())}</div><div class="pack-rate">${rateLine}</div></div>
+      </div>`;
+    }).join('');
+    const queue = asArray(r.queue);
+
+    el.innerHTML = `
+      <h2>${t('research')}</h2>
+      <div class="research-head">
+        ${techIcon(r.name)}
+        <div>
+          <div class="tech-name">${escapeHtml(techTitle(r.name, r.level))}</div>
+          <div class="sub">${t('units', Math.round(r.units).toLocaleString(numLocale()))} · ${etaText}</div>
+        </div>
+      </div>
+      <div class="bar"><div style="width:${(r.progress * 100).toFixed(1)}%"></div></div>
+      <div class="sub">${(r.progress * 100).toFixed(1)}%</div>
+      <div class="packs">${packs}</div>
+      ${queue.length ? `<div class="queue"><span class="sub">${t('next')}</span>${queue.map((q) =>
+        `<span title="${escapeHtml(techTitle(q.name, q.level))}">${techIcon(q.name)}</span>`).join('')}</div>` : ''}`;
+  }
+
+  function showEmpty(html) {
+    $('rows').innerHTML = '';
+    $('empty').innerHTML = html;
+    $('empty').hidden = false;
+  }
+
+  function renderTable() {
+    // Column headers (text depends on language and sort)
+    document.querySelectorAll('th').forEach((th) => {
+      const sorted = th.dataset.key && th.dataset.key === state.sortKey;
+      th.classList.toggle('sorted', !!sorted);
+      th.textContent = t(th.dataset.i18n) + (sorted ? (state.sortDir > 0 ? ' ▲' : ' ▼') : '');
+    });
+
+    const surface = currentSurface();
+    if (!surface) return showEmpty(t('noProduction'));
+
+    const groups = state.data.groups || {};
+    const isFluids = state.tab === 'fluids';
+    const kind = isFluids ? 'fluid' : 'item';
+    const machineOnly = state.tab === 'machine';
+    if (machineOnly && !Object.values(groups).some((g) => Array.isArray(g) && g.length >= 3)) {
+      return showEmpty(t('needMod'));
+    }
+
+    const query = state.search.trim().toLowerCase();
+    let rows = [];
+    for (const [name, entry] of Object.entries((isFluids ? surface.fluids : surface.items) || {})) {
+      if (machineOnly && groups[name]?.[2] !== true) continue;
+      const v = rate(entry);
+      if (v && (v[0] > 0 || v[1] > 0)) {
+        const key = kind + ':' + name;
+        rows.push({ name, key, fav: state.favorites.has(key), title: trName(name, kind), p: v[0], c: v[1], b: v[0] - v[1] });
+      }
+    }
+    if (query) rows = rows.filter((r) => r.name.includes(query) || r.title.toLowerCase().includes(query));
+    if (state.deficitOnly) rows = rows.filter((r) => r.b < 0);
+
+    const { sortKey, sortDir } = state;
+    rows.sort((a, b) => sortKey === 'name' ? sortDir * a.title.localeCompare(b.title, numLocale()) : sortDir * (a[sortKey] - b[sortKey]));
+
+    if (!rows.length) return showEmpty(query || state.deficitOnly ? t('notFound') : t('nothingInPeriod'));
+    $('empty').hidden = true;
+
+    const histKind = isFluids ? 'fluids' : 'items';
+    // Every second row is slightly lighter so the eye can follow a row across
+    const rowHtml = (r, i) => {
+      const hist = itemHistory(histKind, r.name);
+      const open = state.expanded === r.key;
+      let html = `
+      <tr data-key="${escapeHtml(r.key)}" class="${i % 2 ? 'alt' : ''} ${open ? 'open' : ''}">
+        <td><div class="name">
+          <button class="star ${r.fav ? 'on' : ''}" data-fav="${escapeHtml(r.key)}" title="${r.fav ? t('favRemove') : t('favAdd')}">${r.fav ? '★' : '☆'}</button>
+          ${icon(r.name)}${escapeHtml(r.title)}</div></td>
+        <td class="trend">${hist ? sparkline([
+          { values: hist[0], color: 'var(--good)' },
+          { values: hist[1], color: 'var(--bad)', opacity: 0.75 },
+        ]) : ''}</td>
+        <td>${fmt(r.p)}</td>
+        <td>${fmt(r.c)}</td>
+        <td class="${r.b > 0.05 ? 'pos' : r.b < -0.05 ? 'neg' : ''}">${r.b > 0.05 ? '+' : ''}${fmt(r.b)}</td>
+      </tr>`;
+      if (open) {
+        html += `<tr class="detail"><td colspan="5">${chart(hist ? [
+          { values: hist[0], color: 'var(--good)', label: `${t('produced')} ${t('perMinute')}` },
+          { values: hist[1], color: 'var(--bad)', label: `${t('consumed')} ${t('perMinute')}` },
+        ] : [], { w: 1100, h: 190 })}</td></tr>`;
+      }
+      return html;
+    };
+    const section = (title, list) => `<tr class="cat"><td colspan="5">${title}<span class="count">${list.length}</span></td></tr>`
+      + list.map(rowHtml).join('');
+
+    // Favorites always go first, in their own section
+    const favs = rows.filter((r) => r.fav);
+    const rest = rows.filter((r) => !r.fav);
+    let html = favs.length ? section(t('favorites'), favs) : '';
+
+    // Items are split into categories (needs mod v0.2.1+); fluids stay one list
+    if (isFluids || !Object.keys(groups).length) {
+      html += favs.length && rest.length ? section(t('allOthers'), rest) : rest.map(rowHtml).join('');
+    } else {
+      const byCategory = new Map(CATEGORIES.map((key) => [key, []]));
+      for (const r of rest) byCategory.get(categoryOf(groups[r.name])).push(r);
+      html += CATEGORIES.filter((key) => byCategory.get(key).length)
+        .map((key) => section(t('categories')[key], byCategory.get(key))).join('');
+    }
+    $('rows').innerHTML = html;
+  }
+
+  function render() {
+    if (!state.data) return;
+    renderSurfaces();
+    renderPower();
+    renderResearch();
+    renderTable();
+  }
+
+  // ---------- data loading ----------
+  async function loadLocale() {
+    try {
+      const res = await fetch('/api/locale?lang=' + state.lang);
+      state.locale = res.ok ? await res.json() : null;
+    } catch { state.locale = null; }
+    render();
+  }
+
+  async function loadHistory() {
+    if (!state.surface) return;
+    const surface = state.surface;
+    state.historyAt = Date.now();
+    try {
+      const res = await fetch('/api/history?surface=' + encodeURIComponent(surface));
+      if (!res.ok) return;
+      state.history = await res.json();
+      state.historySurface = surface;
+      render();
+    } catch {}
+  }
+
+  async function poll() {
+    try {
+      const res = await fetch('/api/stats');
+      const body = await res.json();
+      if (res.status === 404 && body.error === 'no-file') {
+        setStatus(t('noData'), 'stale');
+        if (!state.data) showEmpty(t('noFile', escapeHtml(body.path)));
+      } else if (res.ok) {
+        state.data = body;
+        trackResearch(body.research, body.tick);
+        const age = body.now - body.modified;
+        const minutes = Math.floor(body.tick / 3600);
+        const gameTime = t('gameTime', Math.floor(minutes / 60), minutes % 60);
+        if (age > STALE_MS) setStatus(t('paused', gameTime), 'stale');
+        else setStatus(t('updated', Math.round(age / 1000), gameTime), 'ok');
+        render();
+        if (Date.now() - state.historyAt > HISTORY_MS || state.historySurface !== state.surface) loadHistory();
+      }
+      // 503 (file is being written): keep old data, try again next time
+    } catch {
+      setStatus(t('serverDown'), 'stale');
+    }
+    setTimeout(poll, POLL_MS);
+  }
+
+  // ---------- controls ----------
+  function segmented(containerId, attr, onPick) {
+    const buttons = document.querySelectorAll(`#${containerId} button`);
+    buttons.forEach((btn) => btn.addEventListener('click', () => {
+      buttons.forEach((b) => b.classList.toggle('active', b === btn));
+      onPick(btn.dataset[attr]);
+      render();
+    }));
+  }
+
+  segmented('periods', 'period', (v) => { state.period = v; });
+  segmented('tabs', 'tab', (v) => { state.tab = v; state.expanded = null; });
+  $('surface').addEventListener('change', (e) => { state.surface = e.target.value; state.expanded = null; render(); loadHistory(); });
+  $('search').addEventListener('input', (e) => { state.search = e.target.value; render(); });
+  $('deficit').addEventListener('change', (e) => { state.deficitOnly = e.target.checked; render(); });
+  $('lang').addEventListener('change', (e) => {
+    state.lang = e.target.value;
+    localStorage.setItem('fd-lang', state.lang);
+    applyStaticTexts();
+    if (!$('phone-box').hidden) showPhoneBox();
+    loadLocale();
+  });
+  document.querySelectorAll('th[data-key]').forEach((th) => th.addEventListener('click', () => {
+    const key = th.dataset.key;
+    if (state.sortKey === key) state.sortDir *= -1;
+    else { state.sortKey = key; state.sortDir = key === 'name' ? 1 : -1; }
+    render();
+  }));
+
+  // Star toggles a favorite, a click anywhere else on the row opens its chart
+  $('rows').addEventListener('click', (e) => {
+    const star = e.target.closest('.star');
+    if (star) {
+      const key = star.dataset.fav;
+      if (state.favorites.has(key)) state.favorites.delete(key); else state.favorites.add(key);
+      localStorage.setItem('fd-favorites', JSON.stringify([...state.favorites]));
+      render();
+      return;
+    }
+    const row = e.target.closest('tr[data-key]');
+    if (row) {
+      state.expanded = state.expanded === row.dataset.key ? null : row.dataset.key;
+      render();
+    }
+  });
+
+  async function showPhoneBox() {
+    const box = $('phone-box');
+    box.hidden = false;
+    try {
+      const { lan } = await (await fetch('/api/info')).json();
+      box.innerHTML = lan.length
+        ? `<div class="sub">${t('phoneText')}</div>${lan.map((u) => `<span class="url">${escapeHtml(u)}</span>`).join('')}`
+        : `<div class="sub">${t('phoneNone')}</div>`;
+    } catch {
+      box.innerHTML = `<div class="sub">${t('serverDown')}</div>`;
+    }
+  }
+  $('phone-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if ($('phone-box').hidden) showPhoneBox(); else $('phone-box').hidden = true;
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#phone-box')) $('phone-box').hidden = true;
+  });
+
+  applyStaticTexts();
+  loadLocale();
+  poll();
+</script>
+</body>
+</html>

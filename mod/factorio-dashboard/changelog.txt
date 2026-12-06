@@ -1,0 +1,31 @@
+---------------------------------------------------------------------------------------------------
+Version: 1.0.0
+Date: 2026-12-06
+  Features:
+    - First public release.
+  Bugfixes:
+    - Power producers and consumers were swapped.
+    - Ores, coal, wood and stone are no longer listed as "machine only" (Space Age can make them from asteroids, but they are still mined by hand).
+---------------------------------------------------------------------------------------------------
+Version: 0.3.0
+Date: 2026-12-04
+  Features:
+    - Marks items that can only be made in machines.
+    - Research ingredients are written with their amounts.
+---------------------------------------------------------------------------------------------------
+Version: 0.2.1
+Date: 2026-12-04
+  Features:
+    - Writes the item group of every item, so the dashboard can sort items into categories.
+---------------------------------------------------------------------------------------------------
+Version: 0.2.0
+Date: 2026-12-04
+  Features:
+    - Rates for 1 minute, 10 minutes and 1 hour.
+    - Electricity: consumption, generator capacity, top consumers and producers.
+    - Current research with progress, ingredients and queue.
+---------------------------------------------------------------------------------------------------
+Version: 0.1.0
+Date: 2026-11-29
+  Features:
+    - Item and fluid production and consumption per minute, for every surface.
