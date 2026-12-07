@@ -23,6 +23,7 @@
   }
   .btn { cursor: pointer; }
   .btn:hover { border-color: var(--accent); }
+  .btn.on { color: var(--accent); border-color: var(--accent); }
   input[type=search] { width: 260px; }
   .seg { display: flex; }
   .seg button {
@@ -43,6 +44,17 @@
     background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.5);
   }
   #phone-box .url { display: block; margin-top: 8px; font-size: 18px; color: var(--accent); user-select: all; word-break: break-all; }
+
+  /* Alerts under the header */
+  #alerts { display: grid; gap: 8px; padding: 14px 24px 0; max-width: 2200px; }
+  .alert-row {
+    display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 6px; cursor: pointer; font-weight: 600;
+    background: rgba(255,106,85,.13); border: 1px solid rgba(255,106,85,.4);
+  }
+  .alert-row .dismiss {
+    margin-left: auto; background: none; border: none; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; padding: 0 4px;
+  }
+  .alert-row .dismiss:hover { color: var(--text); }
 
   /* Layout: item list on the left, power and research cards pinned on the right */
   main {
@@ -83,8 +95,11 @@
   .packs { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 16px; }
   .pack { display: flex; align-items: center; gap: 10px; font-size: 16px; }
   .pack-rate { font-size: 14px; color: var(--muted); }
-  .queue { display: flex; gap: 8px; margin-top: 16px; align-items: center; }
+  .queue { display: flex; gap: 10px; margin-top: 16px; align-items: flex-start; }
+  .queue > .sub { margin-top: 12px; }
+  .queue-item { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; }
   .queue .tech-icon { width: 44px; height: 44px; background-size: auto 44px; }
+  .facts { display: grid; gap: 8px; margin-top: 14px; font-size: 15px; }
 
   /* Charts */
   .chart { display: block; width: 100%; height: auto; margin-top: 14px; }
@@ -116,6 +131,10 @@
   }
   tr.cat .count { color: var(--muted); font-weight: 400; margin-left: 8px; }
   th.trend, td.trend { width: 136px; }
+  td.zero { color: var(--line); }
+  td .share { color: var(--muted); font-size: 14px; margin-left: 6px; }
+  td .total { display: none; color: var(--muted); }
+  th .short { display: none; }
   .name { display: flex; align-items: center; gap: 12px; }
   .star {
     background: none; border: none; padding: 0 2px; font-size: 20px; line-height: 1; cursor: pointer; color: var(--line);
@@ -126,6 +145,7 @@
   .icon.small { width: 32px; height: 32px; background-size: auto 32px; }
   .pos { color: var(--good); }
   .neg { color: var(--bad); }
+  .warn { color: var(--warn); }
   .empty { color: var(--muted); padding: 40px 0; text-align: center; }
   code { color: var(--accent); }
 
@@ -137,14 +157,23 @@
     .header-right { margin-left: 0; width: 100%; justify-content: space-between; }
     #status { font-size: 13px; }
     #phone-box { left: 0; right: auto; width: 100%; }
+    #alerts { padding: 12px 12px 0; }
     main { padding: 12px; gap: 16px; }
     .card { padding: 16px; }
     .big { font-size: 28px; }
     .seg button { padding: 8px 12px; }
     input[type=search] { width: 100%; }
-    th, td { padding: 7px 6px; }
+    th, td { padding: 7px 5px; }
     th { white-space: normal; font-size: 13px; }
     th.trend, td.trend { display: none; }
+    /* Idle machines: "working / total" instead of separate columns */
+    .col-n, .col-x, td .share { display: none; }
+    td .total { display: inline; }
+    th .long { display: none; }
+    th .short { display: inline; }
+    td:first-child { overflow-wrap: anywhere; hyphens: auto; }
+    #tabs { width: 100%; }
+    #tabs button { flex: 1 1 auto; padding: 8px 6px; font-size: 13px; }
     .icon { width: 28px; height: 28px; background-size: auto 28px; }
     .name { gap: 8px; }
   }
@@ -161,6 +190,11 @@
   </div>
   <div class="header-right">
     <span id="status"></span>
+    <button class="btn" id="bell-btn">
+      <svg width="18" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:block">
+        <path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>
+      </svg>
+    </button>
     <button class="btn" id="phone-btn" data-i18n-title="phoneHint">
       <svg width="14" height="20" viewBox="0 0 14 20" fill="none" stroke="currentColor" stroke-width="1.8" style="display:block">
         <rect x="1" y="1" width="12" height="18" rx="2.5"/><line x1="5.5" y1="15.5" x2="8.5" y2="15.5"/>
@@ -173,10 +207,12 @@
     <div id="phone-box" hidden></div>
   </div>
 </header>
+<div id="alerts" hidden></div>
 <main>
   <aside class="sidebar">
     <section class="card" id="power"></section>
     <section class="card" id="research"></section>
+    <section class="card" id="enemy"></section>
   </aside>
 
   <section class="list-area">
@@ -185,20 +221,13 @@
         <button data-tab="items" class="active" data-i18n="items"></button>
         <button data-tab="fluids" data-i18n="fluids"></button>
         <button data-tab="machine" data-i18n="machine" data-i18n-title="machineHint"></button>
+        <button data-tab="idle" data-i18n="idle" data-i18n-title="idleHint"></button>
       </div>
       <input id="search" type="search" data-i18n-placeholder="search">
-      <label><input id="deficit" type="checkbox"> <span data-i18n="deficit"></span></label>
+      <label><input id="deficit" type="checkbox"> <span id="deficit-label"></span></label>
     </div>
     <table>
-      <thead>
-        <tr>
-          <th data-key="name" data-i18n="colName"></th>
-          <th class="trend" data-i18n="colTrend"></th>
-          <th data-key="p" data-i18n="colProduced"></th>
-          <th data-key="c" data-i18n="colConsumed"></th>
-          <th data-key="b" data-i18n="colBalance"></th>
-        </tr>
-      </thead>
+      <thead id="head"></thead>
       <tbody id="rows"></tbody>
     </table>
     <div id="empty" class="empty" hidden></div>
@@ -207,17 +236,28 @@
 <script>
   const POLL_MS = 2000;
   const HISTORY_MS = 10000;
-  const STALE_MS = 15000; // the mod writes every 5 s
+  const STALE_MS = 15000;               // at least; longer if the mod writes less often
+  const ATTACK_ALERT_TICKS = 2 * 60 * 60; // an attack stays on the alert list for 2 minutes after the last loss
 
   // ---------- interface texts ----------
   const UI = {
     ru: {
-      surface: 'Поверхность', periodHint: 'Значения — среднее за выбранный период, в минуту',
+      surface: 'Поверхность', periodHint: 'Значения — среднее за выбранный период, в минуту. Графики показывают 30 мин / 3 ч / 12 ч',
       m1: '1 мин', m10: '10 мин', h1: '1 час',
-      items: 'Предметы', fluids: 'Жидкости', machine: 'Только машины',
+      items: 'Предметы', fluids: 'Жидкости', machine: 'Только машины', idle: 'Простои',
       machineHint: 'Предметы, которые нельзя скрафтить вручную — только в машинах',
-      search: 'Поиск…', deficit: 'Только дефицит',
-      colName: 'Название', colTrend: 'За 30 мин', colProduced: 'Произведено / мин', colConsumed: 'Потреблено / мин', colBalance: 'Баланс / мин',
+      idleHint: 'Сколько машин каждого рецепта работает, а сколько стоит и почему (среднее за минуту)',
+      search: 'Поиск…', deficit: 'Только дефицит', onlyIdle: 'Только с простоями',
+      colName: 'Название', colTrend: { m1: 'За 30 мин', m10: 'За 3 ч', h1: 'За 12 ч' },
+      colProduced: 'Произведено / мин', colConsumed: 'Потреблено / мин', colBalance: 'Баланс / мин',
+      colMachines: 'Машин', colWorking: 'Работают', colNoInput: 'Ждут ингредиенты', colOutputFull: 'Выход забит',
+      colNoPower: 'Нет энергии', colOther: 'Другое', colShort: { i: 'Ждут', o: 'Забиты', p: 'Энергия' },
+      colNoPowerHint: 'Не хватает электричества или топлива',
+      colOtherHint: 'Нет рецепта, выключены сигналом, нечего исследовать и т. п.',
+      idleSections: { recipe: 'Производство', resource: 'Добыча', entity: 'Лаборатории и прочее' },
+      idleOff: 'Проверка простоев выключена в настройках мода: Настройки → Настройки модов → Карта.',
+      idleWait: 'Мод ищет машины — данные появятся в течение минуты.',
+      needMod11: 'Для этого нужен мод версии 1.1.0 — перезапусти Факторио.',
       favorites: '★ Избранное', allOthers: 'Остальное', favAdd: 'Добавить в избранное', favRemove: 'Убрать из избранного',
       categories: {
         resources: 'Ресурсы', materials: 'Материалы', components: 'Компоненты', science: 'Наука', planets: 'С других планет',
@@ -228,32 +268,62 @@
       noGenerators: 'Генераторы не найдены (данные обновляются раз в минуту)',
       load: (pct, cap) => `Загрузка ${pct}% от ${cap}`, solar: (w) => ` (солнце ${w} — днём)`,
       shortage: 'Не хватает мощности — ставь ещё генераторы', producedBy: 'Вырабатывают',
+      accu: (pct) => `Аккумуляторы заряжены на ${pct}%`, accuOut: (w) => ` · сейчас отдают ${w}`,
       use: 'Потребление', capacity: 'Макс. мощность',
       research: 'Исследование', noResearch: 'Ничего не исследуется. Нажми <code>T</code> в игре и выбери технологию.',
       units: (n) => `${n} единиц`, etaCalc: 'считаю время…', etaStalled: 'стоит — нет научных пакетов?', etaLeft: (d) => `осталось ≈ ${d}`,
-      next: 'Дальше:', perMin: 'в мин',
+      next: 'Дальше:', perMin: 'в мин', queueDone: (d) => `закончится через ≈ ${d}`,
       packHint: (n) => `${n}: израсходовано / нужно для исследования; ниже — произведено / потреблено в минуту`,
       packRateHint: (n) => `${n}: произведено / потреблено в минуту`,
+      enemy: 'Враги и загрязнение', noEnemy: 'Здесь нет врагов и загрязнения.',
+      evolution: 'эволюция врагов',
+      evoParts: (a, b, c) => `растёт из-за времени ${a}% · загрязнения ${b}% · уничтоженных гнёзд ${c}%`,
+      pollution: 'Загрязнение', cloud: (name, v) => `${name} в воздухе: ${v}`,
+      emitted: 'выброс', absorbed: 'поглощение', cloudGrows: 'облако растёт', cloudShrinks: 'облако уменьшается',
+      periodFor: { m1: 'минуту', m10: '10 минут', h1: 'час' },
+      losses: (period, n) => `Потеряно построек за ${period}: ${n}`,
+      lastAttack: (ago, x, y) => `Последняя атака ${ago} назад, у [${x}, ${y}]`,
+      attackLost: (n, what) => `уничтожено ${n}, последним — ${what}`,
       produced: 'Произведено', consumed: 'Потреблено', perMinute: 'в минуту',
-      ago30: '30 мин назад', ago15: '15 мин', now: 'сейчас', noHistory: 'История копится — график появится через минуту.',
+      ago: { m1: ['30 мин назад', '15 мин'], m10: ['3 ч назад', '1,5 ч'], h1: ['12 ч назад', '6 ч'] }, now: 'сейчас',
+      noHistory: 'История копится — график появится через минуту.',
       updated: (s, gt) => `Обновлено ${s} с назад · время игры ${gt}`, paused: (gt) => `Игра на паузе или закрыта · время игры ${gt}`,
       noData: 'Нет данных от игры', serverDown: 'Сервер недоступен',
       noFile: (p) => `Файл статистики ещё не создан.<br>Запусти игру с модом <code>factorio-dashboard</code> и подожди 5 секунд.<br><small>${p}</small>`,
       noProduction: 'Пока нет данных о производстве. Поставь что-нибудь производить в игре.',
       notFound: 'Ничего не найдено.', nothingInPeriod: 'За этот период здесь ничего не производилось.',
       needMod: 'Для этой вкладки нужен мод версии 0.3.0 — перезапусти Факторио.',
+      alertsOn: 'Оповещения включены: звук и уведомления. Нажми, чтобы выключить',
+      alertsOnNoNotify: 'Оповещения включены. Системные уведомления браузер на этом адресе не разрешает — будет только звук. Нажми, чтобы выключить',
+      alertsOff: 'Включить оповещения: звук и уведомления',
+      alertDeficit: (name, min, surface) => `${name}: дефицит уже ${min} мин · ${surface}`,
+      alertPower: (pct, surface) => `Электросеть на пределе: ${pct}% · ${surface}`,
+      alertAccu: (pct, surface) => `Аккумуляторы садятся: ${pct}% · ${surface}`,
+      alertResearch: 'Исследование закончено, а очередь пуста',
+      alertAttack: (n, x, y, surface) => `Враги уничтожили построек: ${n}, у [${x}, ${y}] · ${surface}`,
+      dismiss: 'Скрыть',
       phoneHint: 'Открыть дашборд с телефона',
       phoneText: 'Открой этот адрес в браузере телефона. Телефон должен быть в той же Wi-Fi сети, что и компьютер.',
       phoneNone: 'Не нашёл адрес компьютера в локальной сети. Проверь, что компьютер подключён к Wi-Fi или роутеру.',
       watts: ['ГВт', 'МВт', 'кВт', 'Вт'], hours: 'ч', minutes: 'мин', seconds: 'с', gameTime: (h, m) => `${h}ч ${m}м`,
     },
     en: {
-      surface: 'Surface', periodHint: 'Values are averages over the selected period, per minute',
+      surface: 'Surface', periodHint: 'Values are averages over the selected period, per minute. Charts show 30 min / 3 h / 12 h',
       m1: '1 min', m10: '10 min', h1: '1 hour',
-      items: 'Items', fluids: 'Fluids', machine: 'Machine only',
+      items: 'Items', fluids: 'Fluids', machine: 'Machine only', idle: 'Idle machines',
       machineHint: 'Items that can\'t be crafted by hand — only in machines',
-      search: 'Search…', deficit: 'Deficit only',
-      colName: 'Name', colTrend: 'Last 30 min', colProduced: 'Produced / min', colConsumed: 'Consumed / min', colBalance: 'Balance / min',
+      idleHint: 'How many machines of every recipe are working, how many stand idle and why (average over a minute)',
+      search: 'Search…', deficit: 'Deficit only', onlyIdle: 'Only with idle machines',
+      colName: 'Name', colTrend: { m1: 'Last 30 min', m10: 'Last 3 h', h1: 'Last 12 h' },
+      colProduced: 'Produced / min', colConsumed: 'Consumed / min', colBalance: 'Balance / min',
+      colMachines: 'Machines', colWorking: 'Working', colNoInput: 'No ingredients', colOutputFull: 'Output full',
+      colNoPower: 'No power', colOther: 'Other', colShort: { i: 'Input', o: 'Full', p: 'Power' },
+      colNoPowerHint: 'Not enough electricity or fuel',
+      colOtherHint: 'No recipe, disabled by a signal, nothing to research, etc.',
+      idleSections: { recipe: 'Production', resource: 'Mining', entity: 'Labs and others' },
+      idleOff: 'Idle machine checks are turned off in the mod settings: Settings → Mod settings → Map.',
+      idleWait: 'The mod is looking for machines — data will appear within a minute.',
+      needMod11: 'This needs mod version 1.1.0 — restart Factorio.',
       favorites: '★ Favorites', allOthers: 'Everything else', favAdd: 'Add to favorites', favRemove: 'Remove from favorites',
       categories: {
         resources: 'Resources', materials: 'Materials', components: 'Intermediates', science: 'Science', planets: 'Other planets',
@@ -264,20 +334,40 @@
       noGenerators: 'No generators found (refreshed once a minute)',
       load: (pct, cap) => `Load ${pct}% of ${cap}`, solar: (w) => ` (solar ${w} — daytime)`,
       shortage: 'Not enough power — build more generators', producedBy: 'Produced by',
+      accu: (pct) => `Accumulators charged to ${pct}%`, accuOut: (w) => ` · giving out ${w} now`,
       use: 'Consumption', capacity: 'Max output',
       research: 'Research', noResearch: 'Nothing is being researched. Press <code>T</code> in game and pick a technology.',
       units: (n) => `${n} units`, etaCalc: 'estimating…', etaStalled: 'stalled — out of science packs?', etaLeft: (d) => `≈ ${d} left`,
-      next: 'Next:', perMin: 'per min',
+      next: 'Next:', perMin: 'per min', queueDone: (d) => `done in ≈ ${d}`,
       packHint: (n) => `${n}: used / required for the research; below — produced / consumed per minute`,
       packRateHint: (n) => `${n}: produced / consumed per minute`,
+      enemy: 'Enemies and pollution', noEnemy: 'No enemies or pollution here.',
+      evolution: 'enemy evolution',
+      evoParts: (a, b, c) => `grows because of time ${a}% · pollution ${b}% · destroyed nests ${c}%`,
+      pollution: 'Pollution', cloud: (name, v) => `${name} in the air: ${v}`,
+      emitted: 'emitted', absorbed: 'absorbed', cloudGrows: 'the cloud grows', cloudShrinks: 'the cloud shrinks',
+      periodFor: { m1: 'the last minute', m10: 'the last 10 minutes', h1: 'the last hour' },
+      losses: (period, n) => `Buildings lost during ${period}: ${n}`,
+      lastAttack: (ago, x, y) => `Last attack ${ago} ago, at [${x}, ${y}]`,
+      attackLost: (n, what) => `${n} destroyed, the last one — ${what}`,
       produced: 'Produced', consumed: 'Consumed', perMinute: 'per minute',
-      ago30: '30 min ago', ago15: '15 min', now: 'now', noHistory: 'Collecting history — the chart will appear in a minute.',
+      ago: { m1: ['30 min ago', '15 min'], m10: ['3 h ago', '1.5 h'], h1: ['12 h ago', '6 h'] }, now: 'now',
+      noHistory: 'Collecting history — the chart will appear in a minute.',
       updated: (s, gt) => `Updated ${s} s ago · game time ${gt}`, paused: (gt) => `Game paused or closed · game time ${gt}`,
       noData: 'No data from the game', serverDown: 'Server unavailable',
       noFile: (p) => `The stats file hasn't been created yet.<br>Start the game with the <code>factorio-dashboard</code> mod and wait 5 seconds.<br><small>${p}</small>`,
       noProduction: 'No production data yet. Build something that produces items.',
       notFound: 'Nothing found.', nothingInPeriod: 'Nothing was produced here during this period.',
       needMod: 'This tab needs mod version 0.3.0 — restart Factorio.',
+      alertsOn: 'Alerts are on: sound and notifications. Click to turn off',
+      alertsOnNoNotify: 'Alerts are on. The browser doesn\'t allow system notifications on this address — sound only. Click to turn off',
+      alertsOff: 'Turn on alerts: sound and notifications',
+      alertDeficit: (name, min, surface) => `${name}: in deficit for ${min} min · ${surface}`,
+      alertPower: (pct, surface) => `The power grid is at its limit: ${pct}% · ${surface}`,
+      alertAccu: (pct, surface) => `Accumulators are running out: ${pct}% · ${surface}`,
+      alertResearch: 'Research finished and the queue is empty',
+      alertAttack: (n, x, y, surface) => `Enemies destroyed ${n} buildings at [${x}, ${y}] · ${surface}`,
+      dismiss: 'Hide',
       phoneHint: 'Open the dashboard on a phone',
       phoneText: 'Open this address in your phone\'s browser. The phone must be on the same Wi-Fi network as this computer.',
       phoneNone: 'Couldn\'t find this computer\'s local network address. Check that it\'s connected to Wi-Fi or a router.',
@@ -288,13 +378,14 @@
   const savedLang = localStorage.getItem('fd-lang');
   const state = {
     lang: UI[savedLang] ? savedLang : (navigator.language || '').startsWith('ru') ? 'ru' : 'en',
-    data: null, locale: null, history: null, historySurface: null, historyAt: 0,
+    data: null, locale: null, history: null, historySurface: null, historyPeriod: null, historyAt: 0,
     surface: null, period: 'm1', tab: 'items',
-    sortKey: 'p', sortDir: -1, search: '', deficitOnly: false,
+    sort: { key: 'p', dir: -1 }, idleSort: { key: 'idle', dir: -1 }, search: '', deficitOnly: false,
     favorites: new Set(JSON.parse(localStorage.getItem('fd-favorites') || '[]')),
     expanded: null, // "item:iron-plate" of the row with the open chart
+    alertsOn: localStorage.getItem('fd-alerts') === '1',
+    alerts: [], dismissed: new Set(), notified: new Set(), alertsPrimed: false,
   };
-  const researchSamples = []; // {key, tick, progress} for the ETA estimate
   const $ = (id) => document.getElementById(id);
 
   function t(key, ...args) {
@@ -308,6 +399,7 @@
     document.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle); });
     document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
     $('lang').value = state.lang;
+    renderBell();
   }
 
   // ---------- formatting ----------
@@ -339,11 +431,22 @@
     return `${s} ${t('seconds')}`;
   }
 
+  // Short form for small labels: "45 с", "12 мин", "2,5 ч"
+  function fmtShort(sec) {
+    if (sec < 60) return `${Math.round(sec)} ${t('seconds')}`;
+    if (sec < 3600) return `${Math.round(sec / 60)} ${t('minutes')}`;
+    return `${(sec / 3600).toLocaleString(numLocale(), { maximumFractionDigits: 1 })} ${t('hours')}`;
+  }
+
+  // Machine counts are averages over a minute: 3, 0.5, 12
+  const fmtCount = (v) => (Number.isInteger(v) ? String(v) : v.toLocaleString(numLocale(), { maximumFractionDigits: 1 }));
+
   // ---------- names (from the game's locale files, English-ish fallback) ----------
   const LOOKUP_ORDER = {
     item: ['item', 'entity', 'equipment', 'fluid'],
     fluid: ['fluid', 'item'],
     entity: ['entity', 'item', 'equipment'],
+    recipe: ['recipe', 'item', 'fluid', 'entity', 'equipment'],
   };
 
   function trName(name, kind = 'item') {
@@ -358,6 +461,9 @@
       if (barrel && loc.fluid?.[barrel[1]] && loc.item?.['filled-barrel']) {
         return loc.item['filled-barrel'].replace('__1__', loc.fluid[barrel[1]]);
       }
+      // Recycling recipes: "<item>: переработка" / "<item> recycling"
+      const recycling = name.match(/^(.+)-recycling$/);
+      if (recycling && loc.recipe?.recycling) return loc.recipe.recycling.replace('__1__', trName(recycling[1]));
     }
     return prettyName(name);
   }
@@ -411,15 +517,17 @@
   const asArray = (v) => Array.isArray(v) ? v : [];
 
   // ---------- charts (inline SVG) ----------
+  // Short gaps (the mod writes less often than one point per bucket) are bridged;
+  // longer ones (the game was closed) stay gaps
   function linePath(values, max, x0, x1, y0, y1) {
-    let d = '', pen = false;
+    let d = '', last = -Infinity;
     const n = values.length;
     values.forEach((v, i) => {
-      if (v == null) { pen = false; return; }
+      if (v == null) return;
       const x = x0 + (n > 1 ? i / (n - 1) : 0) * (x1 - x0);
       const y = y1 - (v / max) * (y1 - y0);
-      d += (pen ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
-      pen = true;
+      d += (i - last <= 3 ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+      last = i;
     });
     return d;
   }
@@ -444,7 +552,8 @@
       return `<line class="grid" x1="${left}" x2="${w - right}" y1="${y}" y2="${y}"/>`
         + `<text x="${left - 10}" y="${y + 4}" text-anchor="end">${fmtValue(max * f)}</text>`;
     }).join('');
-    const xLabels = [[left, 'start', t('ago30')], [(left + w - right) / 2, 'middle', t('ago15')], [w - right, 'end', t('now')]]
+    const [start, middle] = t('ago')[state.historyPeriod || state.period];
+    const xLabels = [[left, 'start', start], [(left + w - right) / 2, 'middle', middle], [w - right, 'end', t('now')]]
       .map(([x, anchor, text]) => `<text x="${x}" y="${h - 6}" text-anchor="${anchor}">${text}</text>`).join('');
     const lines = series.map((s) => `<path d="${linePath(s.values, max, left, w - right, top, h - bottom)}" fill="none"
       stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" ${s.dash ? 'stroke-dasharray="6 5"' : ''}/>`).join('');
@@ -452,10 +561,13 @@
     return `<svg class="chart" viewBox="0 0 ${w} ${h}">${grid}${xLabels}${lines}</svg><div class="legend">${legend}</div>`;
   }
 
-  function itemHistory(kind, name) {
-    if (state.historySurface !== state.surface) return null;
-    return state.history?.[kind]?.[name] || null;
+  // History of the selected surface and period, or null while it's loading
+  function currentHistory() {
+    if (state.historySurface !== state.surface || state.historyPeriod !== state.period) return null;
+    return state.history;
   }
+
+  const itemHistory = (kind, name) => currentHistory()?.[kind]?.[name] || null;
 
   // ---------- rendering ----------
   function setStatus(text, cls) {
@@ -492,13 +604,14 @@
     const nowUse = power.now ? power.now[1] : period.c;
     const load = capacity > 0 ? nowUse / capacity : null;
     const loadCls = load === null ? '' : load >= 0.97 ? 'bad' : load >= 0.85 ? 'warn' : '';
+    const acc = power.accumulators;
 
     const consumers = Object.entries(period.consumers || {}).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]);
     const top = consumers.slice(0, 6);
     const max = top.length ? top[0][1] : 1;
     const producers = Object.entries(period.producers || {}).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
 
-    const hist = state.historySurface === state.surface ? state.history?.power : null;
+    const hist = currentHistory()?.power;
     const powerChart = hist ? chart([
       { values: hist.use, color: 'var(--accent)', label: t('use') },
       { values: hist.cap, color: 'var(--muted)', label: t('capacity'), dash: true },
@@ -512,6 +625,7 @@
         <div class="bar ${loadCls}"><div style="width:${Math.min(100, load * 100).toFixed(1)}%"></div></div>
         <div class="sub">${t('load', (load * 100).toFixed(0), fmtW(capacity))}${power.solar > 0 ? t('solar', fmtW(power.solar)) : ''}</div>
         ${loadCls === 'bad' ? `<div class="alert">${t('shortage')}</div>` : ''}`}
+      ${acc ? `<div class="sub ${acc.charge < 0.1 && acc.out > 0 ? 'neg' : ''}" style="margin-top:6px">${t('accu', Math.round(acc.charge * 100))}${acc.out > 0 ? t('accuOut', fmtW(acc.out)) : ''}</div>` : ''}
       ${powerChart}
       <div class="list">
         ${top.map(([name, w]) => `
@@ -519,24 +633,6 @@
             <div class="mini"><div style="width:${(w / max * 100).toFixed(1)}%"></div></div></div>`).join('')}
       </div>
       ${producers.length ? `<div class="sub" style="margin-top:12px">${t('producedBy')}: ${producers.map(([n, w]) => `${escapeHtml(trName(n, 'entity'))} ${fmtW(w)}`).join(' · ')}</div>` : ''}`;
-  }
-
-  function trackResearch(r, tick) {
-    if (!r) { researchSamples.length = 0; return; }
-    const key = r.name + ':' + r.level;
-    let last = researchSamples[researchSamples.length - 1];
-    if (last && (last.key !== key || r.progress < last.progress)) { researchSamples.length = 0; last = null; }
-    if (!last || last.tick !== tick) researchSamples.push({ key, tick, progress: r.progress });
-    while (researchSamples.length > 24) researchSamples.shift(); // ~2 minutes of samples
-  }
-
-  // Seconds left, Infinity if stalled, null if not enough data yet
-  function researchEta(r) {
-    const first = researchSamples[0], last = researchSamples[researchSamples.length - 1];
-    if (!first || last.tick - first.tick < 600) return null; // need at least 10 s of game time
-    const perTick = (last.progress - first.progress) / (last.tick - first.tick);
-    if (perTick <= 0) return Infinity;
-    return (1 - r.progress) / perTick / 60;
   }
 
   function renderResearch() {
@@ -547,8 +643,8 @@
       return;
     }
 
-    const eta = researchEta(r);
-    const etaText = eta === null ? t('etaCalc') : eta === Infinity ? t('etaStalled') : t('etaLeft', fmtDuration(eta));
+    // The server estimates the time left from how fast the progress grows
+    const etaText = r.eta == null ? t('etaCalc') : r.eta < 0 ? t('etaStalled') : t('etaLeft', fmtDuration(r.eta));
     const items = currentSurface()?.items || {};
     const packs = asArray(r.ingredients).map((ingredient) => {
       // v0.3+: {name, amount}; older mod versions sent just the name
@@ -580,8 +676,49 @@
       <div class="bar"><div style="width:${(r.progress * 100).toFixed(1)}%"></div></div>
       <div class="sub">${(r.progress * 100).toFixed(1)}%</div>
       <div class="packs">${packs}</div>
-      ${queue.length ? `<div class="queue"><span class="sub">${t('next')}</span>${queue.map((q) =>
-        `<span title="${escapeHtml(techTitle(q.name, q.level))}">${techIcon(q.name)}</span>`).join('')}</div>` : ''}`;
+      ${queue.length ? `<div class="queue"><span class="sub">${t('next')}</span>${queue.map((q) => {
+        const title = techTitle(q.name, q.level) + (q.eta != null ? ' — ' + t('queueDone', fmtDuration(q.eta)) : '');
+        return `<span class="queue-item" title="${escapeHtml(title)}">${techIcon(q.name)}${q.eta != null ? fmtShort(q.eta) : ''}</span>`;
+      }).join('')}</div>` : ''}`;
+  }
+
+  function renderEnemy() {
+    const e = currentSurface()?.enemy;
+    const el = $('enemy');
+    const evo = asArray(e?.evolution);
+    const losses = e?.losses?.[state.period] || 0;
+    if (!e || (!evo.length && !e.pollutant && !e.attack)) {
+      el.innerHTML = `<h2>${t('enemy')}</h2><div class="sub">${t('noEnemy')}</div>`;
+      return;
+    }
+
+    let head = '';
+    if (evo.length) {
+      // The three sources don't add up to the total, so they are shown as shares of the growth
+      const sum = (evo[1] + evo[2] + evo[3]) || 1;
+      const share = (v) => Math.round(v / sum * 100);
+      head = `<div class="big">${(evo[0] * 100).toFixed(1)}%</div>
+        <div class="sub">${t('evolution')}</div>
+        <div class="sub" style="margin-top:6px">${t('evoParts', share(evo[1]), share(evo[2]), share(evo[3]))}</div>`;
+    }
+
+    const facts = [];
+    if (e.pollutant) {
+      const name = state.locale?.pollutant?.[e.pollutant] || t('pollution');
+      const [emitted, absorbed] = asArray(e[state.period]).length ? e[state.period] : [0, 0];
+      const grows = emitted > absorbed;
+      facts.push(`<div>${escapeHtml(t('cloud', name, fmt(e.cloud || 0)))}</div>`);
+      facts.push(`<div class="sub">${t('emitted')} ${fmt(emitted)} · ${t('absorbed')} ${fmt(absorbed)} ${t('perMin')}
+        · <span class="${grows ? 'neg' : 'pos'}">${grows ? t('cloudGrows') : t('cloudShrinks')}</span></div>`);
+    }
+    if (e.losses) facts.push(`<div class="${losses ? 'neg' : ''}">${t('losses', t('periodFor')[state.period], losses)}</div>`);
+    const attack = e.attack;
+    if (attack) {
+      const ago = fmtShort(Math.max(0, state.data.tick - attack.last) / 60);
+      facts.push(`<div class="sub">${t('lastAttack', ago, attack.x, attack.y)} · ${escapeHtml(t('attackLost', attack.count, trName(attack.name, 'entity')))}</div>`);
+    }
+
+    el.innerHTML = `<h2>${t('enemy')}</h2>${head}<div class="facts">${facts.join('')}</div>`;
   }
 
   function showEmpty(html) {
@@ -590,13 +727,45 @@
     $('empty').hidden = false;
   }
 
+  // Table header: columns depend on the tab, the sorted one is highlighted
+  const ITEM_COLUMNS = [
+    { key: 'name', label: () => t('colName') },
+    { cls: 'trend', label: () => t('colTrend')[state.period] },
+    { key: 'p', label: () => t('colProduced') },
+    { key: 'c', label: () => t('colConsumed') },
+    { key: 'b', label: () => t('colBalance') },
+  ];
+  const IDLE_COLUMNS = [
+    { key: 'name', label: () => t('colName') },
+    { key: 'n', label: () => t('colMachines'), cls: 'col-n' },
+    { key: 'w', label: () => t('colWorking') },
+    { key: 'i', label: () => t('colNoInput'), short: () => t('colShort').i },
+    { key: 'o', label: () => t('colOutputFull'), short: () => t('colShort').o },
+    { key: 'p', label: () => t('colNoPower'), short: () => t('colShort').p, title: () => t('colNoPowerHint') },
+    { key: 'x', label: () => t('colOther'), title: () => t('colOtherHint'), cls: 'col-x' },
+  ];
+
+  function renderHead(columns, sort) {
+    const html = '<tr>' + columns.map((c) => {
+      const sorted = c.key && c.key === sort.key;
+      return `<th${c.key ? ` data-key="${c.key}"` : ''} class="${c.cls || ''} ${sorted ? 'sorted' : ''}"${c.title ? ` title="${escapeHtml(c.title())}"` : ''}>`
+        + (c.short ? `<span class="long">${c.label()}</span><span class="short">${c.short()}</span>` : c.label())
+        + `${sorted ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
+    }).join('') + '</tr>';
+    const head = $('head');
+    if (head.dataset.html !== html) {
+      head.innerHTML = html;
+      head.dataset.html = html;
+    }
+  }
+
+  const section = (title, list, colspan, rowHtml) =>
+    `<tr class="cat"><td colspan="${colspan}">${title}<span class="count">${list.length}</span></td></tr>` + list.map(rowHtml).join('');
+
   function renderTable() {
-    // Column headers (text depends on language and sort)
-    document.querySelectorAll('th').forEach((th) => {
-      const sorted = th.dataset.key && th.dataset.key === state.sortKey;
-      th.classList.toggle('sorted', !!sorted);
-      th.textContent = t(th.dataset.i18n) + (sorted ? (state.sortDir > 0 ? ' ▲' : ' ▼') : '');
-    });
+    $('deficit-label').textContent = t(state.tab === 'idle' ? 'onlyIdle' : 'deficit');
+    if (state.tab === 'idle') return renderIdle();
+    renderHead(ITEM_COLUMNS, state.sort);
 
     const surface = currentSurface();
     if (!surface) return showEmpty(t('noProduction'));
@@ -622,7 +791,7 @@
     if (query) rows = rows.filter((r) => r.name.includes(query) || r.title.toLowerCase().includes(query));
     if (state.deficitOnly) rows = rows.filter((r) => r.b < 0);
 
-    const { sortKey, sortDir } = state;
+    const { key: sortKey, dir: sortDir } = state.sort;
     rows.sort((a, b) => sortKey === 'name' ? sortDir * a.title.localeCompare(b.title, numLocale()) : sortDir * (a[sortKey] - b[sortKey]));
 
     if (!rows.length) return showEmpty(query || state.deficitOnly ? t('notFound') : t('nothingInPeriod'));
@@ -654,24 +823,174 @@
       }
       return html;
     };
-    const section = (title, list) => `<tr class="cat"><td colspan="5">${title}<span class="count">${list.length}</span></td></tr>`
-      + list.map(rowHtml).join('');
 
     // Favorites always go first, in their own section
     const favs = rows.filter((r) => r.fav);
     const rest = rows.filter((r) => !r.fav);
-    let html = favs.length ? section(t('favorites'), favs) : '';
+    let html = favs.length ? section(t('favorites'), favs, 5, rowHtml) : '';
 
     // Items are split into categories (needs mod v0.2.1+); fluids stay one list
     if (isFluids || !Object.keys(groups).length) {
-      html += favs.length && rest.length ? section(t('allOthers'), rest) : rest.map(rowHtml).join('');
+      html += favs.length && rest.length ? section(t('allOthers'), rest, 5, rowHtml) : rest.map(rowHtml).join('');
     } else {
       const byCategory = new Map(CATEGORIES.map((key) => [key, []]));
       for (const r of rest) byCategory.get(categoryOf(groups[r.name])).push(r);
       html += CATEGORIES.filter((key) => byCategory.get(key).length)
-        .map((key) => section(t('categories')[key], byCategory.get(key))).join('');
+        .map((key) => section(t('categories')[key], byCategory.get(key), 5, rowHtml)).join('');
     }
     $('rows').innerHTML = html;
+  }
+
+  // Idle machines: grouped by recipe / mined resource / machine, worst first
+  const IDLE_KINDS = ['recipe', 'resource', 'entity'];
+  const IDLE_NAME_KIND = { recipe: 'recipe', resource: 'item', entity: 'entity' };
+
+  function renderIdle() {
+    renderHead(IDLE_COLUMNS, state.idleSort);
+    const d = state.data;
+    if (d.machines === undefined) return showEmpty(t('needMod11'));
+    if (d.machines === false) return showEmpty(t('idleOff'));
+    const machines = currentSurface()?.machines;
+    if (!machines) return showEmpty(t('idleWait'));
+
+    const query = state.search.trim().toLowerCase();
+    let rows = Object.entries(machines).map(([key, c]) => {
+      const colon = key.indexOf(':');
+      const kind = key.slice(0, colon), name = key.slice(colon + 1);
+      return { key, kind, name, title: trName(name, IDLE_NAME_KIND[kind] || 'entity'), ...c, idle: c.n - c.w };
+    });
+    if (query) rows = rows.filter((r) => r.name.includes(query) || r.title.toLowerCase().includes(query));
+    if (state.deficitOnly) rows = rows.filter((r) => r.idle >= 0.5);
+
+    const { key: sortKey, dir: sortDir } = state.idleSort;
+    rows.sort((a, b) => sortKey === 'name' ? sortDir * a.title.localeCompare(b.title, numLocale())
+      : sortDir * (a[sortKey] - b[sortKey]) || b.n - a.n);
+
+    if (!rows.length) return showEmpty(t('notFound'));
+    $('empty').hidden = true;
+
+    const cell = (v, cls) => `<td class="${v < 0.05 ? 'zero' : ''} ${cls}">${v < 0.05 ? '—' : fmtCount(v)}</td>`;
+    const rowHtml = (r, i) => {
+      const share = r.n ? r.w / r.n : 0;
+      const shareCls = share >= 0.85 ? 'pos' : share >= 0.5 ? 'warn' : 'neg';
+      return `<tr class="${i % 2 ? 'alt' : ''}">
+        <td><div class="name">${icon(r.name)}${escapeHtml(r.title)}</div></td>
+        <td class="col-n">${fmtCount(r.n)}</td>
+        <td class="${shareCls}">${fmtCount(r.w)}<span class="total"> / ${fmtCount(r.n)}</span><span class="share">${Math.round(share * 100)}%</span></td>
+        ${cell(r.i, 'warn')}${cell(r.o, 'warn')}${cell(r.p, 'neg')}${cell(r.x, 'col-x')}
+      </tr>`;
+    };
+    $('rows').innerHTML = IDLE_KINDS.map((kind) => {
+      const list = rows.filter((r) => r.kind === kind);
+      return list.length ? section(t('idleSections')[kind], list, 7, rowHtml) : '';
+    }).join('');
+  }
+
+  // ---------- alerts ----------
+  // Built from the stats: deficits of favorites and of the packs the current research uses (the
+  // server tracks how long they last), power, accumulators, research, attacks. New ones beep and
+  // show a system notification when the bell is on.
+
+  function collectAlerts() {
+    const d = state.data;
+    if (!d) return [];
+    const alerts = [];
+    const packs = new Set(asArray(d.research?.ingredients).map((i) => 'item:' + (typeof i === 'string' ? i : i.name)));
+    for (const [surface, list] of Object.entries(d.deficits || {})) {
+      for (const [key, since] of Object.entries(list)) {
+        if (!state.favorites.has(key) && !packs.has(key)) continue;
+        const colon = key.indexOf(':');
+        const kind = key.slice(0, colon), name = key.slice(colon + 1);
+        alerts.push({
+          id: `deficit:${surface}:${key}`, icon: name, surface, key,
+          text: t('alertDeficit', trName(name, kind), Math.floor((d.tick - since) / 3600), surfaceName(surface)),
+        });
+      }
+    }
+    for (const [surface, s] of Object.entries(d.surfaces || {})) {
+      const power = s.power || {};
+      const capacity = (power.capacity || 0) + (power.solar || 0);
+      if (power.now && capacity > 0 && power.now[1] / capacity >= 0.97) {
+        alerts.push({ id: `power:${surface}`, icon: 'steam-engine', surface,
+          text: t('alertPower', Math.round(power.now[1] / capacity * 100), surfaceName(surface)) });
+      }
+      const acc = power.accumulators;
+      if (acc && acc.charge < 0.1 && acc.out > 0) {
+        alerts.push({ id: `accu:${surface}`, icon: 'accumulator', surface,
+          text: t('alertAccu', Math.round(acc.charge * 100), surfaceName(surface)) });
+      }
+      const attack = s.enemy?.attack;
+      if (attack && d.tick - attack.last < ATTACK_ALERT_TICKS) {
+        alerts.push({ id: `attack:${surface}:${attack.start}`, icon: attack.name, surface,
+          text: t('alertAttack', attack.count, attack.x, attack.y, surfaceName(surface)) });
+      }
+    }
+    if (!d.research && d.researchIdleSince != null) {
+      alerts.push({ id: `research:${d.researchIdleSince}`, icon: 'lab', text: t('alertResearch') });
+    }
+    return alerts;
+  }
+
+  let audio = null;
+  function beep() {
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      const t0 = audio.currentTime;
+      [[0, 880], [0.18, 660]].forEach(([dt, freq]) => {
+        const osc = audio.createOscillator(), gain = audio.createGain();
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, t0 + dt);
+        gain.gain.exponentialRampToValueAtTime(0.25, t0 + dt + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.15);
+        osc.connect(gain).connect(audio.destination);
+        osc.start(t0 + dt);
+        osc.stop(t0 + dt + 0.16);
+      });
+    } catch {}
+  }
+  // Browsers only allow sound after the user has touched the page
+  document.addEventListener('pointerdown', () => { if (audio && audio.state === 'suspended') audio.resume(); });
+
+  const canNotify = () => 'Notification' in window && window.isSecureContext;
+
+  function notify(fresh) {
+    if (!state.alertsOn || !fresh.length) return;
+    beep();
+    if (canNotify() && Notification.permission === 'granted') {
+      for (const a of fresh.slice(0, 3)) {
+        try { new Notification('Factorio Dashboard', { body: a.text, tag: a.id, icon: a.icon ? `/icons/${a.icon}` : undefined }); } catch {}
+      }
+    }
+  }
+
+  function updateAlerts() {
+    const alerts = collectAlerts();
+    const ids = new Set(alerts.map((a) => a.id));
+    // Alerts that were already there when the page opened are shown, but don't beep
+    const fresh = state.alertsPrimed ? alerts.filter((a) => !state.notified.has(a.id) && !state.dismissed.has(a.id)) : [];
+    state.notified = ids;
+    state.alertsPrimed = true;
+    for (const id of state.dismissed) if (!ids.has(id)) state.dismissed.delete(id);
+    state.alerts = alerts;
+    notify(fresh);
+    renderAlerts();
+  }
+
+  function renderAlerts() {
+    const visible = state.alerts.filter((a) => !state.dismissed.has(a.id));
+    const box = $('alerts');
+    box.hidden = !visible.length;
+    box.innerHTML = visible.map((a) => `<div class="alert-row" data-alert="${escapeHtml(a.id)}">
+      ${a.icon ? icon(a.icon, 'small') : ''}<span>${escapeHtml(a.text)}</span>
+      <button class="dismiss" data-dismiss="${escapeHtml(a.id)}" title="${t('dismiss')}">×</button></div>`).join('');
+  }
+
+  function renderBell() {
+    const btn = $('bell-btn');
+    btn.classList.toggle('on', state.alertsOn);
+    const blocked = !canNotify() || Notification.permission === 'denied';
+    btn.title = state.alertsOn ? t(blocked ? 'alertsOnNoNotify' : 'alertsOn') : t('alertsOff');
   }
 
   function render() {
@@ -679,7 +998,9 @@
     renderSurfaces();
     renderPower();
     renderResearch();
+    renderEnemy();
     renderTable();
+    renderAlerts();
   }
 
   // ---------- data loading ----------
@@ -688,18 +1009,20 @@
       const res = await fetch('/api/locale?lang=' + state.lang);
       state.locale = res.ok ? await res.json() : null;
     } catch { state.locale = null; }
+    if (state.data) updateAlerts();
     render();
   }
 
   async function loadHistory() {
     if (!state.surface) return;
-    const surface = state.surface;
+    const surface = state.surface, period = state.period;
     state.historyAt = Date.now();
     try {
-      const res = await fetch('/api/history?surface=' + encodeURIComponent(surface));
+      const res = await fetch(`/api/history?surface=${encodeURIComponent(surface)}&period=${period}`);
       if (!res.ok) return;
       state.history = await res.json();
       state.historySurface = surface;
+      state.historyPeriod = period;
       render();
     } catch {}
   }
@@ -713,12 +1036,12 @@
         if (!state.data) showEmpty(t('noFile', escapeHtml(body.path)));
       } else if (res.ok) {
         state.data = body;
-        trackResearch(body.research, body.tick);
         const age = body.now - body.modified;
         const minutes = Math.floor(body.tick / 3600);
         const gameTime = t('gameTime', Math.floor(minutes / 60), minutes % 60);
-        if (age > STALE_MS) setStatus(t('paused', gameTime), 'stale');
+        if (age > Math.max(STALE_MS, (body.interval || 5) * 3000)) setStatus(t('paused', gameTime), 'stale');
         else setStatus(t('updated', Math.round(age / 1000), gameTime), 'ok');
+        updateAlerts();
         render();
         if (Date.now() - state.historyAt > HISTORY_MS || state.historySurface !== state.surface) loadHistory();
       }
@@ -730,16 +1053,19 @@
   }
 
   // ---------- controls ----------
+  function selectButton(containerId, attr, value) {
+    document.querySelectorAll(`#${containerId} button`).forEach((b) => b.classList.toggle('active', b.dataset[attr] === value));
+  }
+
   function segmented(containerId, attr, onPick) {
-    const buttons = document.querySelectorAll(`#${containerId} button`);
-    buttons.forEach((btn) => btn.addEventListener('click', () => {
-      buttons.forEach((b) => b.classList.toggle('active', b === btn));
+    document.querySelectorAll(`#${containerId} button`).forEach((btn) => btn.addEventListener('click', () => {
+      selectButton(containerId, attr, btn.dataset[attr]);
       onPick(btn.dataset[attr]);
       render();
     }));
   }
 
-  segmented('periods', 'period', (v) => { state.period = v; });
+  segmented('periods', 'period', (v) => { state.period = v; loadHistory(); });
   segmented('tabs', 'tab', (v) => { state.tab = v; state.expanded = null; });
   $('surface').addEventListener('change', (e) => { state.surface = e.target.value; state.expanded = null; render(); loadHistory(); });
   $('search').addEventListener('input', (e) => { state.search = e.target.value; render(); });
@@ -751,12 +1077,15 @@
     if (!$('phone-box').hidden) showPhoneBox();
     loadLocale();
   });
-  document.querySelectorAll('th[data-key]').forEach((th) => th.addEventListener('click', () => {
+  $('head').addEventListener('click', (e) => {
+    const th = e.target.closest('th[data-key]');
+    if (!th) return;
+    const which = state.tab === 'idle' ? 'idleSort' : 'sort';
     const key = th.dataset.key;
-    if (state.sortKey === key) state.sortDir *= -1;
-    else { state.sortKey = key; state.sortDir = key === 'name' ? 1 : -1; }
+    if (state[which].key === key) state[which].dir *= -1;
+    else state[which] = { key, dir: key === 'name' ? 1 : -1 };
     render();
-  }));
+  });
 
   // Star toggles a favorite, a click anywhere else on the row opens its chart
   $('rows').addEventListener('click', (e) => {
@@ -765,6 +1094,7 @@
       const key = star.dataset.fav;
       if (state.favorites.has(key)) state.favorites.delete(key); else state.favorites.add(key);
       localStorage.setItem('fd-favorites', JSON.stringify([...state.favorites]));
+      updateAlerts();
       render();
       return;
     }
@@ -773,6 +1103,41 @@
       state.expanded = state.expanded === row.dataset.key ? null : row.dataset.key;
       render();
     }
+  });
+
+  // Alert: × hides it, a click elsewhere jumps to its surface (and opens the item's chart)
+  $('alerts').addEventListener('click', (e) => {
+    const dismiss = e.target.closest('[data-dismiss]');
+    if (dismiss) {
+      state.dismissed.add(dismiss.dataset.dismiss);
+      renderAlerts();
+      return;
+    }
+    const row = e.target.closest('[data-alert]');
+    const alert = row && state.alerts.find((a) => a.id === row.dataset.alert);
+    if (!alert) return;
+    if (alert.surface) state.surface = alert.surface;
+    if (alert.key) {
+      state.tab = alert.key.startsWith('fluid:') ? 'fluids' : 'items';
+      selectButton('tabs', 'tab', state.tab);
+      state.expanded = alert.key;
+    }
+    render();
+    loadHistory();
+    const target = alert.key && document.querySelector(`tr[data-key="${CSS.escape(alert.key)}"]`);
+    if (target) target.scrollIntoView({ block: 'center' });
+  });
+
+  $('bell-btn').addEventListener('click', async () => {
+    state.alertsOn = !state.alertsOn;
+    localStorage.setItem('fd-alerts', state.alertsOn ? '1' : '0');
+    if (state.alertsOn) {
+      beep(); // also unlocks sound in the browser
+      if (canNotify() && Notification.permission === 'default') {
+        try { await Notification.requestPermission(); } catch {}
+      }
+    }
+    renderBell();
   });
 
   async function showPhoneBox() {

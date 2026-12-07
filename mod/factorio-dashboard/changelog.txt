@@ -1,4 +1,17 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.1.0
+Date: 2026-12-06
+  Features:
+    - Idle machines: assemblers, furnaces, drills and labs are checked in small batches and grouped by recipe: working, waiting for ingredients, output full, no power or fuel.
+    - Enemies and pollution: evolution and its sources, pollution in the air, emitted and absorbed per minute, buildings lost to enemies and where the last attack was.
+    - Accumulator charge.
+    - The size of every technology in the research queue, so the dashboard can tell when each one will be done.
+    - Mod settings: update interval and idle machine checks.
+  Optimizations:
+    - Buildings are searched for only around the base, one stripe per tick, instead of the whole map at once. On a test save the hitch once a minute went from about 24 ms to about 2 ms.
+    - Rates of different surfaces and periods are calculated on different ticks instead of all at once.
+    - Numbers in the stats file are rounded, so the file is smaller.
+---------------------------------------------------------------------------------------------------
 Version: 1.0.0
 Date: 2026-12-06
   Features:

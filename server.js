@@ -11,6 +11,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 const USER_DIR = process.env.FACTORIO_USER_DIR || path.join(process.env.APPDATA || '', 'Factorio');
 const STATS_FILE = path.join(USER_DIR, 'script-output', 'dashboard', 'stats.json');
+const HISTORY_FILE = path.join(path.dirname(STATS_FILE), 'history.json');
 const DATA_DIR = process.env.FACTORIO_DATA_DIR || detectDataDir();
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
@@ -32,12 +33,16 @@ function detectDataDir() {
 // ---------- icons ----------
 
 // Technology icons don't always match the tech name: "automation" -> automation-1.png,
-// "mining-productivity-3" -> mining-productivity.png. Filled barrels are drawn by the game
-// at runtime, so they fall back to the empty barrel picture.
+// "mining-productivity-3" -> mining-productivity.png. Filled barrels and recycling recipes are
+// drawn by the game at runtime, so they fall back to the empty barrel / the recycled item.
 function iconCandidates(kind, name) {
-  if (kind !== 'tech') return name.endsWith('-barrel') ? [name, 'empty-barrel'] : [name];
-  const base = name.replace(/-\d+$/, '');
-  return [name, base, base + '-1'];
+  if (kind === 'tech') {
+    const base = name.replace(/-\d+$/, '');
+    return [name, base, base + '-1'];
+  }
+  if (name.endsWith('-barrel')) return [name, 'empty-barrel'];
+  if (name.endsWith('-recycling')) return [name, name.slice(0, -'-recycling'.length)];
+  return [name];
 }
 
 function findIcon(kind, name) {
@@ -64,7 +69,8 @@ function findIcon(kind, name) {
 const LOCALE_MODS = ['core', 'base', 'quality', 'elevated-rails', 'space-age']; // later ones override
 const LOCALE_SECTIONS = {
   'item-name': 'item', 'entity-name': 'entity', 'fluid-name': 'fluid', 'equipment-name': 'equipment',
-  'technology-name': 'technology', 'space-location-name': 'space_location',
+  'technology-name': 'technology', 'space-location-name': 'space_location', 'recipe-name': 'recipe',
+  'airborne-pollutant-name': 'pollutant',
 };
 const localeCache = new Map(); // lang -> sections
 
@@ -109,12 +115,41 @@ function readStats(callback) {
 }
 
 // ---------- history for charts ----------
-// The server samples the stats file every 5 s and keeps the last 30 minutes of game time
-// in memory, so charts are ready as soon as the page (or a phone) opens it.
+// Every 5 s the server reads the stats file and adds the 1-minute rates to buckets. A chart is
+// 60 buckets, and its length follows the period buttons on the page: "1 min" shows the last
+// 30 minutes, "10 min" 3 hours, "1 hour" 12 hours. The history is saved next to stats.json,
+// so it survives a restart. Loading an older save of the same map cuts off the "future";
+// another map (different seed) starts a new history.
 
-const HISTORY_WINDOW = 30 * 60 * 60; // ticks (30 min)
-const HISTORY_POINTS = 60;           // points per chart (one per 30 s)
-let history = [];                    // [{tick, surfaces: {name: {items, fluids, power: [use, capacity]}}}]
+const HISTORY_POINTS = 60;
+const TIERS = { m1: 30 * 60, m10: 3 * 60 * 60, h1: 12 * 60 * 60 }; // bucket length, ticks
+const HISTORY_SAVE_MS = 60 * 1000;
+
+const emptyHistory = () => ({ version: 2, seed: null, tick: null, tiers: { m1: [], m10: [], h1: [] } });
+// bucket: {i: index (tick / length), s: {surface: {n, items: {name: [p, c]}, fluids, pn, power: [use, cap]}}}
+// All values are sums of the samples; dividing by n (pn for power) gives the average.
+let history = loadHistory();
+let historyDirty = false;
+
+function loadHistory() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
+    if (saved && saved.version === 2 && saved.tiers) return saved;
+  } catch {}
+  return emptyHistory();
+}
+
+function saveHistory(sync) {
+  if (!historyDirty) return;
+  historyDirty = false;
+  const text = JSON.stringify(history, (k, v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v));
+  const tmp = HISTORY_FILE + '.tmp';
+  if (sync) {
+    try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, HISTORY_FILE); } catch {}
+    return;
+  }
+  fs.writeFile(tmp, text, (err) => { if (!err) fs.rename(tmp, HISTORY_FILE, () => {}); });
+}
 
 function pickRates(entries) {
   const out = {};
@@ -124,65 +159,181 @@ function pickRates(entries) {
   return out;
 }
 
-function sampleHistory() {
-  readStats((err, data) => {
-    if (err || typeof data.tick !== 'number') return;
-    const last = history[history.length - 1];
-    if (last && data.tick === last.tick) return;    // game paused
-    if (last && data.tick < last.tick) history = []; // another save was loaded
-
-    const surfaces = {};
-    for (const [name, s] of Object.entries(data.surfaces || {})) {
-      const power = s.power && s.power.now ? [s.power.now[1], (s.power.capacity || 0) + (s.power.solar || 0)] : null;
-      surfaces[name] = { items: pickRates(s.items), fluids: pickRates(s.fluids), power };
+function addToHistory(data) {
+  const tick = data.tick;
+  const seed = data.seed != null ? String(data.seed) : null;
+  if (seed && history.seed && seed !== history.seed) history = emptyHistory(); // another map
+  if (history.tick != null && tick < history.tick) {
+    // An older save of the same map was loaded: what came "after" it never happened
+    for (const [key, length] of Object.entries(TIERS)) {
+      const current = Math.floor(tick / length);
+      history.tiers[key] = history.tiers[key].filter((b) => b.i <= current);
     }
-    history.push({ tick: data.tick, surfaces });
-    history = history.filter((h) => h.tick > data.tick - HISTORY_WINDOW);
-  });
+  }
+  history.seed = seed || history.seed;
+  history.tick = tick;
+
+  const snapshot = {};
+  for (const [name, s] of Object.entries(data.surfaces || {})) {
+    const power = s.power && s.power.now ? [s.power.now[1], (s.power.capacity || 0) + (s.power.solar || 0)] : null;
+    snapshot[name] = { items: pickRates(s.items), fluids: pickRates(s.fluids), power };
+  }
+
+  for (const [key, length] of Object.entries(TIERS)) {
+    const list = history.tiers[key];
+    const i = Math.floor(tick / length);
+    let bucket = list[list.length - 1];
+    if (!bucket || bucket.i !== i) {
+      bucket = { i, s: {} };
+      list.push(bucket);
+    }
+    for (const [name, snap] of Object.entries(snapshot)) {
+      const acc = bucket.s[name] || (bucket.s[name] = { n: 0, items: {}, fluids: {}, pn: 0, power: [0, 0] });
+      acc.n++;
+      for (const kind of ['items', 'fluids']) {
+        for (const [item, [p, c]] of Object.entries(snap[kind])) {
+          const sum = acc[kind][item] || (acc[kind][item] = [0, 0]);
+          sum[0] += p;
+          sum[1] += c;
+        }
+      }
+      if (snap.power) {
+        acc.pn++;
+        acc.power[0] += snap.power[0];
+        acc.power[1] += snap.power[1];
+      }
+    }
+    while (list.length && list[0].i <= i - HISTORY_POINTS) list.shift();
+  }
+  historyDirty = true;
 }
 
 const round = (v) => Math.round(v * 10) / 10;
 
-// Averages snapshots into HISTORY_POINTS buckets: {name: [produced[], consumed[]]}
-function buildHistory(surfaceName) {
-  const last = history[history.length - 1];
-  const result = { points: HISTORY_POINTS, window: HISTORY_WINDOW, items: {}, fluids: {}, power: null };
-  if (!last) return result;
+// {period, points, window, items: {name: [produced[], consumed[]]}, fluids, power: {use[], cap[]}}
+// Buckets without samples are null (a gap in the line)
+function buildHistory(surfaceName, period) {
+  if (!TIERS[period]) period = 'm1';
+  const length = TIERS[period];
+  const result = { period, points: HISTORY_POINTS, window: length * HISTORY_POINTS, items: {}, fluids: {}, power: null };
+  if (history.tick == null) return result;
 
-  const start = last.tick - HISTORY_WINDOW;
-  const step = HISTORY_WINDOW / HISTORY_POINTS;
-  const counts = new Array(HISTORY_POINTS).fill(0);
-  const sums = { items: {}, fluids: {} };
-  const power = { use: new Array(HISTORY_POINTS).fill(0), cap: new Array(HISTORY_POINTS).fill(0), n: new Array(HISTORY_POINTS).fill(0) };
+  const first = Math.floor(history.tick / length) - HISTORY_POINTS + 1;
+  const slots = new Array(HISTORY_POINTS).fill(null);
+  for (const bucket of history.tiers[period]) {
+    const acc = bucket.s[surfaceName];
+    const slot = bucket.i - first;
+    if (acc && acc.n && slot >= 0 && slot < HISTORY_POINTS) slots[slot] = acc;
+  }
 
-  for (const snap of history) {
-    const surface = snap.surfaces[surfaceName];
-    if (!surface) continue;
-    const b = Math.min(HISTORY_POINTS - 1, Math.floor((snap.tick - start) / step));
-    counts[b]++;
-    for (const kind of ['items', 'fluids']) {
-      for (const [name, [p, c]] of Object.entries(surface[kind])) {
-        const acc = sums[kind][name] || (sums[kind][name] = [new Array(HISTORY_POINTS).fill(0), new Array(HISTORY_POINTS).fill(0)]);
-        acc[0][b] += p;
-        acc[1][b] += c;
+  for (const kind of ['items', 'fluids']) {
+    const names = new Set();
+    for (const acc of slots) if (acc) for (const name of Object.keys(acc[kind])) names.add(name);
+    for (const name of names) {
+      const series = (side) => slots.map((acc) => (acc ? round((acc[kind][name]?.[side] || 0) / acc.n) : null));
+      result[kind][name] = [series(0), series(1)];
+    }
+  }
+  if (slots.some((acc) => acc && acc.pn)) {
+    const series = (side) => slots.map((acc) => (acc && acc.pn ? round(acc.power[side] / acc.pn) : null));
+    result.power = { use: series(0), cap: series(1) };
+  }
+  return result;
+}
+
+// ---------- research time left, things for the alerts ----------
+
+const RESEARCH_WINDOW = 3 * 60 * 60;   // ticks of progress used for the estimate (3 min)
+const DEFICIT_ALERT = 5 * 60 * 60;     // ticks an item has to stay in deficit (5 min)
+const researchSamples = [];            // {key, tick, progress}
+const deficitSince = new Map();        // "surface|item:name" -> tick
+let hadResearch = false;
+let researchIdleSince = null;          // tick when the research ran out and the queue was empty
+
+function trackResearch(r, tick) {
+  if (!r) {
+    researchSamples.length = 0;
+    if (hadResearch) researchIdleSince = tick;
+    hadResearch = false;
+    return;
+  }
+  hadResearch = true;
+  researchIdleSince = null;
+  const key = r.name + ':' + r.level;
+  const last = researchSamples[researchSamples.length - 1];
+  if (last && (last.key !== key || r.progress < last.progress || tick < last.tick)) researchSamples.length = 0;
+  researchSamples.push({ key, tick, progress: r.progress });
+  while (researchSamples.length > 2 && researchSamples[0].tick < tick - RESEARCH_WINDOW) researchSamples.shift();
+}
+
+// Adds r.eta (seconds; -1 = stalled; null = not enough data yet) and q.eta for the queue,
+// assuming the labs keep working as fast as they do now
+function addResearchEta(r) {
+  if (!r) return;
+  r.eta = null;
+  const first = researchSamples[0];
+  const last = researchSamples[researchSamples.length - 1];
+  if (!first || last.key !== r.name + ':' + r.level || last.tick - first.tick < 600) return;
+  const perTick = (last.progress - first.progress) / (last.tick - first.tick);
+  if (perTick <= 0) { r.eta = -1; return; }
+  r.eta = (1 - r.progress) / perTick / 60;
+  if (!r.units || !r.time || !Array.isArray(r.queue)) return;
+  const work = perTick * r.units * r.time; // research work done per tick
+  let left = (1 - r.progress) * r.units * r.time;
+  for (const q of r.queue) {
+    if (!q.units || !q.time) break;
+    left += q.units * q.time;
+    q.eta = left / work / 60;
+  }
+}
+
+const isDeficit = ([p, c]) => c - p > Math.max(0.05, c * 0.02);
+
+function trackDeficits(data) {
+  const seen = new Set();
+  for (const [surface, s] of Object.entries(data.surfaces || {})) {
+    for (const [kind, entries] of [['item', s.items], ['fluid', s.fluids]]) {
+      for (const [name, entry] of Object.entries(entries || {})) {
+        if (!entry || !entry.m1 || !isDeficit(entry.m1)) continue;
+        const key = `${surface}|${kind}:${name}`;
+        seen.add(key);
+        if (!deficitSince.has(key)) deficitSince.set(key, data.tick);
       }
     }
-    if (surface.power) {
-      power.use[b] += surface.power[0];
-      power.cap[b] += surface.power[1];
-      power.n[b]++;
-    }
   }
+  for (const key of deficitSince.keys()) if (!seen.has(key)) deficitSince.delete(key);
+}
 
-  // Buckets without snapshots become null (gap in the line)
-  const avg = (arr, n) => arr.map((v, i) => (n[i] ? round(v / n[i]) : null));
-  for (const kind of ['items', 'fluids']) {
-    for (const [name, [p, c]] of Object.entries(sums[kind])) {
-      result[kind][name] = [avg(p, counts), avg(c, counts)];
-    }
+// {surface: {"item:name": since tick}} for deficits that last long enough to alert
+function longDeficits(tick) {
+  const out = {};
+  for (const [key, since] of deficitSince) {
+    if (tick - since < DEFICIT_ALERT) continue;
+    const [surface, item] = key.split('|');
+    (out[surface] || (out[surface] = {}))[item] = since;
   }
-  if (power.n.some(Boolean)) result.power = { use: avg(power.use, power.n), cap: avg(power.cap, power.n) };
-  return result;
+  return out;
+}
+
+// ---------- sampling ----------
+
+let lastTick = null;
+
+function sample() {
+  readStats((err, data) => {
+    if (err || typeof data.tick !== 'number') return;
+    if (data.tick === lastTick) return; // game paused or closed
+    if (lastTick != null && data.tick < lastTick) { // another save was loaded
+      deficitSince.clear();
+      researchSamples.length = 0;
+      hadResearch = false;
+      researchIdleSince = null;
+    }
+    lastTick = data.tick;
+    addToHistory(data);
+    trackResearch(data.research, data.tick);
+    trackDeficits(data);
+  });
 }
 
 // ---------- local network addresses (for opening the page on a phone) ----------
@@ -216,6 +367,9 @@ function handleStats(res) {
     if (err) return sendJson(res, err === 'partial-file' ? 503 : 500, { error: err });
     data.modified = mtime;
     data.now = Date.now();
+    addResearchEta(data.research);
+    data.deficits = longDeficits(data.tick);
+    data.researchIdleSince = researchIdleSince;
     sendJson(res, 200, data);
   });
 }
@@ -235,7 +389,9 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
   if (p === '/api/stats') return handleStats(res);
-  if (p === '/api/history') return sendJson(res, 200, buildHistory(url.searchParams.get('surface') || 'nauvis'));
+  if (p === '/api/history') {
+    return sendJson(res, 200, buildHistory(url.searchParams.get('surface') || 'nauvis', url.searchParams.get('period')));
+  }
   if (p === '/api/info') return sendJson(res, 200, { lan: HOST === '0.0.0.0' ? lanUrls() : [] });
   if (p === '/api/locale') {
     const lang = url.searchParams.get('lang') || 'ru';
@@ -262,11 +418,20 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
+// Ctrl+C or closing the window: save the history first
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
+  process.on(signal, () => {
+    saveHistory(true);
+    process.exit(0);
+  });
+}
+
 server.listen(PORT, HOST, () => {
   console.log(`Dashboard: http://localhost:${PORT}`);
   for (const url of HOST === '0.0.0.0' ? lanUrls() : []) console.log(`From phone (same Wi-Fi): ${url}`);
   console.log(`Stats file: ${STATS_FILE}`);
   console.log(`Icons from: ${DATA_DIR || '(not found, icons disabled)'}`);
-  sampleHistory();
-  setInterval(sampleHistory, 5000);
+  sample();
+  setInterval(sample, 5000);
+  setInterval(() => saveHistory(false), HISTORY_SAVE_MS);
 });

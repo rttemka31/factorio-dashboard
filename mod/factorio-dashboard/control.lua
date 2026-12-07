@@ -1,26 +1,71 @@
--- Periodically dumps production, power and research statistics to script-output/dashboard/stats.json
+-- Periodically dumps production, power, research, machine and enemy statistics to
+-- script-output/dashboard/stats.json, where the dashboard server picks them up.
+--
+-- Everything lives in a non-persistent cache that is rebuilt after loading a save. It only
+-- feeds the output file, never game state, so it can't cause desyncs. Work is spread over
+-- ticks: one job (one surface and one period, or one stripe of a search) per tick, and
+-- machines are checked in small batches.
 
 local OUTPUT_FILE = "dashboard/stats.json"
-local INTERVAL = 300       -- ticks (5 s): fast pass (1-minute rates, research) and file write
-local SLOW_INTERVAL = 1800 -- ticks (30 s): 10-minute and 1-hour rates change slowly
-local SCAN_INTERVAL = 3600 -- ticks (60 s): rescan electric poles and generators
+local SLOW_INTERVAL = 1800     -- ticks (30 s): 10-minute and 1-hour rates change slowly
+local SCAN_INTERVAL = 3600     -- ticks (60 s): find poles, generators, accumulators and machines again
+local STRIPE = 128             -- tiles: height of the area searched in one tick
+local MARGIN = 32              -- tiles searched around the known area of the base
+local MACHINE_PASS = 600       -- ticks (10 s) between two checks of all machines
+local MACHINE_BATCH = 100      -- machines checked per tick
+local MACHINE_WINDOW = 6       -- checks averaged together (6 x 10 s = 1 minute)
+local ACCUMULATOR_SAMPLE = 100 -- accumulators the charge is read from
+local ATTACK_GAP = 3600        -- ticks without losses after which the next loss starts a new attack
+local LOSS_WINDOW = 216000     -- ticks (1 hour) of losses to remember
+
+local SETTING_INTERVAL = "factorio-dashboard-update-interval"
+local SETTING_MACHINES = "factorio-dashboard-machine-status"
 
 local PERIODS = {
   m1 = defines.flow_precision_index.one_minute,
   m10 = defines.flow_precision_index.ten_minutes,
   h1 = defines.flow_precision_index.one_hour,
 }
-local GENERATOR_TYPES = {"generator", "burner-generator", "fusion-generator"}
+local PERIOD_TICKS = {m1 = 3600, m10 = 36000, h1 = 216000}
+local IS_GENERATOR = {["generator"] = true, ["burner-generator"] = true, ["fusion-generator"] = true}
+local SCAN_TYPES = {
+  "electric-pole", "solar-panel", "accumulator", "generator", "burner-generator", "fusion-generator",
+  "assembling-machine", "furnace", "rocket-silo", "mining-drill", "lab",
+}
 
--- Non-persistent cache, rebuilt after loading a save. It only feeds the output file,
--- never game state, so it can't cause desyncs.
---   surfaces[name] = {items = {}, fluids = {}, power = {}}
---   scan[surface_index] = {poles = {network_id = pole}, capacity = W, solar = W}
-local cache = {surfaces = {}, scan = {}}
+-- Machine status -> dashboard column: w = working, i = waiting for ingredients, o = output full,
+-- p = no power or fuel. Everything else (no recipe, disabled by circuit...) goes to x.
+local STATUS_COLUMN = {}
+for column, names in pairs({
+  w = {"working", "normal", "preparing_rocket_for_launch", "launching_rocket"},
+  i = {"no_ingredients", "item_ingredient_shortage", "fluid_ingredient_shortage", "no_input_fluid", "low_input_fluid",
+       "missing_required_fluid", "missing_science_packs", "waiting_for_source_items", "no_minable_resources"},
+  o = {"full_output", "not_enough_space_in_output", "full_burnt_result_output", "waiting_for_space_in_destination"},
+  p = {"no_power", "low_power", "no_fuel", "not_plugged_in_electric_network", "recharging_after_power_outage"},
+}) do
+  for _, name in ipairs(names) do
+    local status = defines.entity_status[name]
+    if status then STATUS_COLUMN[status] = column end
+  end
+end
 
--- item name -> {group, subgroup, machine_only}; prototypes don't change while the game runs
-local item_groups = {}
-local machine_only -- item name -> true when no recipe for it can be crafted by hand
+--   surfaces[name] = {items, fluids, power, machines, enemy} -- what goes into the file
+--   scan[surface_index] = {poles, capacity, solar, accumulators, buffer, machines, keys}
+--   scanning[surface_index] = the same, while a new search is in progress
+--   bounds[surface_index] = {x1, y1, x2, y2} of the base: buildings of the types searched for
+--   windows[surface_index] = last MACHINE_WINDOW machine checks
+--   losses[surface_name] = {ticks = {...}, attack = {start, last, count, x, y, name}}
+local cache = {
+  surfaces = {}, scan = {}, scanning = {}, bounds = {}, windows = {}, losses = {},
+  jobs = {}, job_index = 1,
+}
+local interval, check_machines -- from mod settings
+
+-- Prototypes don't change while the game runs, so these are filled once
+local item_groups = {}    -- item name -> {group, subgroup, machine_only}
+local machine_only        -- item name -> true when no recipe for it can be crafted by hand
+local output_cache = {}   -- "name" or "name/quality" -> max output of a generator in W
+local is_accumulator = {} -- entity name -> boolean
 
 -- Things the player can pick up or mine by hand: ores, trees, rocks, fish, plants
 local HAND_MINABLE_TYPES = {["resource"] = true, ["tree"] = true, ["simple-entity"] = true, ["fish"] = true, ["plant"] = true}
@@ -77,12 +122,33 @@ local function item_group(name)
   return entry
 end
 
+local function accumulator_name(name)
+  local result = is_accumulator[name]
+  if result == nil then
+    local proto = prototypes.entity[name]
+    result = proto ~= nil and proto.type == "accumulator"
+    is_accumulator[name] = result
+  end
+  return result
+end
+
+local function read_settings()
+  interval = settings.global[SETTING_INTERVAL].value * 60
+  check_machines = settings.global[SETTING_MACHINES].value
+end
+
 local function unlocked_qualities(force)
   local list = {}
   for name in pairs(prototypes.quality) do
     if force.is_quality_unlocked(name) then list[#list + 1] = name end
   end
   return list
+end
+
+-- The dashboard shows 1-3 digits; full doubles would only make the file bigger and slower to write
+local function round(v)
+  if v >= 100 or v <= -100 then return math.floor(v + 0.5) end
+  return math.floor(v * 100 + 0.5) / 100
 end
 
 -- Flow for one prototype, summed over the given qualities (nil = no quality, e.g. fluids)
@@ -107,8 +173,8 @@ local function update_rates(target, stats, key, precision, qualities)
   for name in pairs(stats.input_counts) do names[name] = true end
   for name in pairs(stats.output_counts) do names[name] = true end
   for name in pairs(names) do
-    local produced = flow(stats, name, "input", precision, qualities)
-    local consumed = flow(stats, name, "output", precision, qualities)
+    local produced = round(flow(stats, name, "input", precision, qualities))
+    local consumed = round(flow(stats, name, "output", precision, qualities))
     if produced > 0 or consumed > 0 then
       target[name] = target[name] or {}
       target[name][key] = {produced, consumed}
@@ -120,28 +186,148 @@ local function update_rates(target, stats, key, precision, qualities)
   end
 end
 
--- Finds one pole per electric network and sums the max output of generators
-local function scan_surface(surface, force)
-  local poles = {}
-  for _, pole in pairs(surface.find_entities_filtered{type = "electric-pole", force = force}) do
-    local id = pole.electric_network_id
-    if id and not poles[id] then poles[id] = pole end
+local function surface_entry(surface)
+  local entry = cache.surfaces[surface.name]
+  if not entry then
+    entry = {items = {}, fluids = {}, power = {}}
+    cache.surfaces[surface.name] = entry
   end
-
-  local capacity, solar = 0, 0
-  for _, gen in pairs(surface.find_entities_filtered{type = GENERATOR_TYPES, force = force}) do
-    local proto = gen.prototype
-    local max = gen.type == "fusion-generator"
-      and proto.get_max_energy_production(gen.quality)
-      or proto.get_max_power_output(gen.quality)
-    capacity = capacity + (max or 0) * 60
-  end
-  for _, panel in pairs(surface.find_entities_filtered{type = "solar-panel", force = force}) do
-    solar = solar + panel.prototype.get_max_energy_production(panel.quality) * 60
-  end
-
-  cache.scan[surface.index] = {poles = poles, capacity = capacity, solar = solar}
+  return entry
 end
+
+-- ---------- jobs: one per tick ----------
+
+local function push(fn, a, b)
+  cache.jobs[#cache.jobs + 1] = {fn, a, b}
+end
+
+local function run_next_job()
+  local job = cache.jobs[cache.job_index]
+  if not job then return end
+  cache.jobs[cache.job_index] = nil
+  cache.job_index = cache.job_index + 1
+  job[1](job[2], job[3])
+end
+
+-- ---------- searching for buildings ----------
+-- A search over a whole surface walks every tree and ore tile of the explored map, which takes
+-- milliseconds even when nothing is found. So only the first search after loading covers the
+-- whole surface; it also finds where the base is. Later searches cover just that area (grown
+-- whenever something is built) in stripes, one stripe per tick.
+
+local function output_of(entity)
+  local q = cache.qualities
+  local key = (#q == 1 and q[1] == "normal") and entity.name or (entity.name .. "/" .. entity.quality.name)
+  local w = output_cache[key]
+  if not w then
+    local proto, quality = entity.prototype, entity.quality
+    if proto.type == "generator" or proto.type == "burner-generator" then
+      w = (proto.get_max_power_output(quality) or 0) * 60
+    else
+      w = (proto.get_max_energy_production(quality) or 0) * 60
+    end
+    output_cache[key] = w
+  end
+  return w
+end
+
+local function new_scan()
+  return {poles = {}, capacity = 0, solar = 0, accumulators = {}, buffer = 0, machines = {}, keys = {}, seen = {}}
+end
+
+local function add_entity(scan, entity)
+  local id = entity.unit_number -- stripes overlap: big buildings on the border are found twice
+  if id then
+    if scan.seen[id] then return end
+    scan.seen[id] = true
+  end
+  local kind = entity.type
+  if kind == "electric-pole" then
+    local network = entity.electric_network_id -- one pole per electric network is enough
+    if network and not scan.poles[network] then scan.poles[network] = entity end
+  elseif kind == "solar-panel" then
+    scan.solar = scan.solar + output_of(entity)
+  elseif IS_GENERATOR[kind] then
+    scan.capacity = scan.capacity + output_of(entity)
+  elseif kind == "accumulator" then
+    -- Accumulators in one network charge together, so a sample is enough for the charge level
+    if #scan.accumulators < ACCUMULATOR_SAMPLE then
+      scan.accumulators[#scan.accumulators + 1] = entity
+      scan.buffer = scan.buffer + (entity.electric_buffer_size or 0)
+    end
+  elseif check_machines then
+    scan.machines[#scan.machines + 1] = entity -- keys are filled in later, while checking statuses
+  end
+end
+
+local function extend_bounds(index, position)
+  local b = cache.bounds[index]
+  local x, y = position.x, position.y
+  if not b then
+    cache.bounds[index] = {x, y, x, y}
+    return
+  end
+  if x < b[1] then b[1] = x elseif x > b[3] then b[3] = x end
+  if y < b[2] then b[2] = y elseif y > b[4] then b[4] = y end
+end
+
+local function full_scan(index)
+  local surface = game.surfaces[index]
+  local scan = new_scan()
+  for _, entity in pairs(surface.find_entities_filtered{type = SCAN_TYPES, force = cache.force}) do
+    add_entity(scan, entity)
+    extend_bounds(index, entity.position)
+  end
+  scan.seen = nil
+  cache.scan[index] = scan
+end
+
+local function scan_stripe(index, area)
+  local surface = game.surfaces[index]
+  local scan = cache.scanning[index]
+  if not (scan and surface and surface.valid) then return end
+  for _, entity in pairs(surface.find_entities_filtered{area = area, type = SCAN_TYPES, force = cache.force}) do
+    add_entity(scan, entity)
+  end
+end
+
+local function scan_done(index)
+  local scan = cache.scanning[index]
+  cache.scanning[index] = nil
+  if not scan then return end
+  scan.seen = nil
+  cache.scan[index] = scan
+end
+
+local function push_scan(index)
+  local b = cache.bounds[index]
+  if not b then -- nothing of ours on this surface
+    cache.scan[index] = nil
+    return
+  end
+  cache.scanning[index] = new_scan()
+  local x1, x2 = b[1] - MARGIN, b[3] + MARGIN
+  for y = b[2] - MARGIN, b[4] + MARGIN, STRIPE do
+    push(scan_stripe, index, {{x1, y}, {x2, y + STRIPE}})
+  end
+  push(scan_done, index)
+end
+
+local function on_built(event)
+  local entity = event.entity or event.destination
+  if entity and entity.valid then extend_bounds(entity.surface.index, entity.position) end
+end
+
+local built_filters = {}
+for _, t in ipairs(SCAN_TYPES) do built_filters[#built_filters + 1] = {filter = "type", type = t} end
+for _, name in ipairs({
+  "on_built_entity", "on_robot_built_entity", "on_space_platform_built_entity",
+  "script_raised_built", "script_raised_revive", "on_entity_cloned",
+}) do
+  script.on_event(defines.events[name], on_built, built_filters)
+end
+
+-- ---------- rates ----------
 
 -- Statistics objects of all live electric networks on a surface
 local function network_stats(surface)
@@ -169,12 +355,12 @@ local function power_for_period(list, precision, qualities)
   local result = {p = 0, c = 0, producers = {}, consumers = {}}
   for _, stats in ipairs(list) do
     for name in pairs(stats.input_counts) do
-      local w = flow(stats, name, "input", precision, qualities) * 60
+      local w = math.floor(flow(stats, name, "input", precision, qualities) * 60 + 0.5)
       result.consumers[name] = (result.consumers[name] or 0) + w
       result.c = result.c + w
     end
     for name in pairs(stats.output_counts) do
-      local w = flow(stats, name, "output", precision, qualities) * 60
+      local w = math.floor(flow(stats, name, "output", precision, qualities) * 60 + 0.5)
       result.producers[name] = (result.producers[name] or 0) + w
       result.p = result.p + w
     end
@@ -182,38 +368,254 @@ local function power_for_period(list, precision, qualities)
   return result
 end
 
-local function surface_cache(surface)
-  local entry = cache.surfaces[surface.name]
-  if not entry then
-    entry = {items = {}, fluids = {}, power = {}}
-    cache.surfaces[surface.name] = entry
+-- Charge level (0..1) and how much the accumulators are giving out right now (W)
+local function accumulator_state(scan, now)
+  if not scan or scan.buffer <= 0 then return nil end
+  local energy = 0
+  for _, acc in pairs(scan.accumulators) do
+    if acc.valid then energy = energy + acc.energy end
   end
-  return entry
+  local out = 0
+  for name, w in pairs(now.producers) do
+    if accumulator_name(name) then out = out + w end
+  end
+  return {charge = round(math.min(1, energy / scan.buffer)), out = out}
 end
 
-local function update_period(force, key)
-  local precision = PERIODS[key]
-  local qualities = unlocked_qualities(force)
-  for _, surface in pairs(game.surfaces) do
-    local entry = surface_cache(surface)
-    update_rates(entry.items, force.get_item_production_statistics(surface), key, precision, qualities)
-    update_rates(entry.fluids, force.get_fluid_production_statistics(surface), key, precision, nil)
+-- {total, by time, by pollution, by killing spawners}; nil where enemies don't evolve
+local function evolution_of(surface)
+  local force = game.forces["enemy"]
+  if not (force and surface.planet) then return nil end
+  local total = force.get_evolution_factor(surface)
+  if total <= 0 then return nil end
+  return {
+    total,
+    force.get_evolution_factor_by_time(surface),
+    force.get_evolution_factor_by_pollution(surface),
+    force.get_evolution_factor_by_killing_spawners(surface),
+  }
+end
 
-    local list = network_stats(surface)
-    if #list > 0 then
-      entry.power[key] = power_for_period(list, precision, qualities)
-      if key == "m1" then
-        local now = power_for_period(list, defines.flow_precision_index.five_seconds, qualities)
-        local scan = cache.scan[surface.index]
-        entry.power.now = {now.p, now.c}
-        entry.power.capacity = scan and scan.capacity or 0
-        entry.power.solar = scan and scan.solar or 0
+-- Pollution emitted / absorbed per minute, evolution of the enemies
+local function update_enemy(surface, entry, key, precision)
+  local enemy = entry.enemy or {}
+  local pollutant = surface.pollutant_type
+  if pollutant then
+    local stats = game.get_pollution_statistics(surface)
+    local emitted, absorbed = 0, 0
+    for name in pairs(stats.input_counts) do
+      emitted = emitted + stats.get_flow_count{name = name, category = "input", precision_index = precision}
+    end
+    for name in pairs(stats.output_counts) do
+      absorbed = absorbed + stats.get_flow_count{name = name, category = "output", precision_index = precision}
+    end
+    enemy[key] = {round(emitted), round(absorbed)}
+  end
+
+  if key == "m1" then
+    enemy.pollutant = pollutant and pollutant.name or nil
+    enemy.cloud = pollutant and round(surface.get_total_pollution()) or nil
+    local ok, evolution = pcall(evolution_of, surface)
+    enemy.evolution = ok and evolution or nil
+  end
+  entry.enemy = next(enemy) and enemy or nil
+end
+
+local function update_surface(index, key)
+  local surface = game.surfaces[index]
+  if not (surface and surface.valid) then return end
+  local force = cache.force
+  local precision = PERIODS[key]
+  local qualities = cache.qualities
+  local entry = surface_entry(surface)
+
+  update_rates(entry.items, force.get_item_production_statistics(surface), key, precision, qualities)
+  update_rates(entry.fluids, force.get_fluid_production_statistics(surface), key, precision, nil)
+
+  local list = network_stats(surface)
+  if #list > 0 then
+    entry.power[key] = power_for_period(list, precision, qualities)
+    if key == "m1" then
+      local now = power_for_period(list, defines.flow_precision_index.five_seconds, qualities)
+      local scan = cache.scan[index]
+      entry.power.now = {now.p, now.c}
+      entry.power.capacity = scan and scan.capacity or 0
+      entry.power.solar = scan and scan.solar or 0
+      entry.power.accumulators = accumulator_state(scan, now)
+    end
+  else
+    entry.power = {}
+  end
+
+  -- Enemies and pollution are extras: never let them break the main statistics
+  pcall(update_enemy, surface, entry, key, precision)
+end
+
+-- ---------- idle machines ----------
+
+-- Machines are grouped by what they make: recipe, mined resource, or the machine itself (labs)
+local function machine_key(entity)
+  local kind = entity.type
+  if kind == "mining-drill" then
+    local target = entity.mining_target
+    return target and ("resource:" .. target.name) or ("entity:" .. entity.name)
+  elseif kind == "lab" then
+    return "entity:" .. entity.name
+  end
+  local recipe = entity.get_recipe()
+  if recipe then return "recipe:" .. recipe.name end
+  if kind == "furnace" then
+    -- An idle furnace forgets its recipe, but remembers the previous one
+    local previous = entity.previous_recipe
+    local name = previous and previous.name
+    if name then return "recipe:" .. (type(name) == "string" and name or name.name) end
+  end
+  return false -- assembler without a recipe: not part of production
+end
+
+local function empty_counts() return {n = 0, w = 0, i = 0, o = 0, p = 0, x = 0} end
+
+-- Averages the last checks of every surface into entry.machines
+local function finish_machine_pass(pass)
+  for _, surface in pairs(game.surfaces) do
+    local index = surface.index
+    local window = cache.windows[index] or {}
+    window[#window + 1] = pass.counts[index] or {}
+    if #window > MACHINE_WINDOW then table.remove(window, 1) end
+    cache.windows[index] = window
+
+    local result = {}
+    for _, counts in ipairs(window) do
+      for key, c in pairs(counts) do
+        local r = result[key] or empty_counts()
+        result[key] = r
+        for column, v in pairs(c) do r[column] = r[column] + v end
       end
+    end
+    for _, r in pairs(result) do
+      for column, v in pairs(r) do r[column] = math.floor(v / #window * 10 + 0.5) / 10 end
+    end
+    local entry = (next(result) or cache.surfaces[surface.name]) and surface_entry(surface)
+    if entry then entry.machines = next(result) and result or nil end
+  end
+end
+
+-- Checks up to MACHINE_BATCH machines per tick; a full pass starts every MACHINE_PASS ticks
+local function machine_step(tick)
+  local pass = cache.pass
+  if not pass then
+    if tick < cache.next_pass then return end
+    cache.next_pass = tick + MACHINE_PASS
+    pass = {lists = {}, l = 1, i = 1, counts = {}}
+    for index, scan in pairs(cache.scan) do
+      if #scan.machines > 0 then pass.lists[#pass.lists + 1] = {index = index, scan = scan} end
+    end
+    cache.pass = pass
+  end
+
+  local budget = MACHINE_BATCH
+  while budget > 0 do
+    local item = pass.lists[pass.l]
+    if not item then
+      finish_machine_pass(pass)
+      cache.pass = nil
+      return
+    end
+    local machines, keys = item.scan.machines, item.scan.keys
+    local last = math.min(#machines, pass.i + budget - 1)
+    local counts = pass.counts[item.index] or {}
+    pass.counts[item.index] = counts
+    for i = pass.i, last do
+      local entity = machines[i]
+      if entity.valid then
+        local key = keys[i]
+        if key == nil then
+          local ok, result = pcall(machine_key, entity)
+          key = ok and result or false
+          keys[i] = key
+        end
+        if key then
+          local c = counts[key]
+          if not c then
+            c = empty_counts()
+            counts[key] = c
+          end
+          local column = STATUS_COLUMN[entity.status] or "x"
+          c.n = c.n + 1
+          c[column] = c[column] + 1
+        end
+      end
+    end
+    budget = budget - (last - pass.i + 1)
+    if last >= #machines then
+      pass.l = pass.l + 1
+      pass.i = 1
     else
-      entry.power = {}
+      pass.i = last + 1
     end
   end
 end
+
+local function clear_machines()
+  cache.pass = nil
+  cache.windows = {}
+  for _, entry in pairs(cache.surfaces) do entry.machines = nil end
+end
+
+-- ---------- losses to enemies ----------
+
+script.on_event(defines.events.on_entity_died, function(event)
+  local killer = event.force
+  if not (killer and killer.name == "enemy") then return end
+  local entity = event.entity
+  local name = entity.surface.name
+  local record = cache.losses[name]
+  if not record then
+    record = {ticks = {}}
+    cache.losses[name] = record
+  end
+  local tick = event.tick
+  local attack = record.attack
+  if not attack or tick - attack.last > ATTACK_GAP then
+    attack = {start = tick, count = 0}
+    record.attack = attack
+  end
+  local position = entity.position
+  attack.last = tick
+  attack.count = attack.count + 1
+  attack.x, attack.y = math.floor(position.x), math.floor(position.y)
+  attack.name = entity.name
+  record.ticks[#record.ticks + 1] = tick
+end, {{filter = "force", force = "player"}})
+
+-- Number of losses during each period, plus the last attack
+local function attach_losses(name, entry, tick)
+  local record = cache.losses[name]
+  if not record then return end
+  local ticks = record.ticks
+  if ticks[1] and ticks[1] < tick - LOSS_WINDOW then
+    local kept = {}
+    for _, t in ipairs(ticks) do
+      if t >= tick - LOSS_WINDOW then kept[#kept + 1] = t end
+    end
+    ticks = kept
+    record.ticks = kept
+  end
+  local enemy = entry.enemy or {}
+  enemy.losses = {}
+  for key, length in pairs(PERIOD_TICKS) do
+    local n = 0
+    for i = #ticks, 1, -1 do
+      if ticks[i] < tick - length then break end
+      n = n + 1
+    end
+    enemy.losses[key] = n
+  end
+  enemy.attack = record.attack
+  entry.enemy = enemy
+end
+
+-- ---------- research ----------
 
 local function collect_research(force)
   local tech = force.current_research
@@ -225,7 +627,12 @@ local function collect_research(force)
   end
   local queue = {}
   for i, queued in ipairs(force.research_queue or {}) do
-    if i > 1 then queue[#queue + 1] = {name = queued.name, level = queued.level} end
+    if i > 1 then
+      queue[#queue + 1] = {
+        name = queued.name, level = queued.level,
+        units = queued.research_unit_count, time = queued.research_unit_energy,
+      }
+    end
     if #queue >= 5 then break end
   end
 
@@ -234,48 +641,108 @@ local function collect_research(force)
     level = tech.level,
     progress = force.research_progress,
     units = tech.research_unit_count,
+    time = tech.research_unit_energy,
     ingredients = ingredients,
     queue = queue,
   }
 end
 
-local function write_file(force)
+-- ---------- output ----------
+
+local function write_file()
+  local tick = game.tick
   local surfaces, groups = {}, {}
   for _, surface in pairs(game.surfaces) do
     local entry = cache.surfaces[surface.name]
-    if entry and (next(entry.items) or next(entry.fluids) or next(entry.power)) then
-      surfaces[surface.name] = entry
-      for name in pairs(entry.items) do groups[name] = item_group(name) end
+    if entry then
+      attach_losses(surface.name, entry, tick)
+      if next(entry.items) or next(entry.fluids) or next(entry.power) or entry.machines or entry.enemy then
+        surfaces[surface.name] = entry
+        for name in pairs(entry.items) do groups[name] = item_group(name) end
+      end
     end
   end
-  local data = {tick = game.tick, research = collect_research(force), surfaces = surfaces, groups = groups}
+  local data = {
+    tick = tick,
+    interval = interval / 60,
+    machines = check_machines,
+    seed = cache.seed,
+    research = collect_research(cache.force),
+    surfaces = surfaces,
+    groups = groups,
+  }
   helpers.write_file(OUTPUT_FILE, helpers.table_to_json(data), false)
 end
 
-script.on_event(defines.events.on_tick, function(event)
-  local force = game.forces["player"]
-  if not force then return end
-  local tick = event.tick
+-- ---------- scheduling ----------
 
-  -- Right after loading a save the cache is empty: fill everything at once
+local function start_cycle(tick)
+  -- Very short interval or lots of surfaces: finish the previous cycle first
+  while cache.jobs[cache.job_index] do run_next_job() end
+  cache.jobs, cache.job_index = {}, 1
+  cache.next_cycle = tick + interval
+
+  local scan = tick >= cache.next_scan
+  if scan then
+    cache.next_scan = tick + SCAN_INTERVAL
+    cache.qualities = unlocked_qualities(cache.force)
+  end
+  local slow = tick >= cache.next_slow
+  if slow then cache.next_slow = tick + SLOW_INTERVAL end
+
+  for _, surface in pairs(game.surfaces) do
+    local index = surface.index
+    if scan then push_scan(index) end
+    push(update_surface, index, "m1")
+    if slow then
+      push(update_surface, index, "m10")
+      push(update_surface, index, "h1")
+    end
+  end
+  push(write_file)
+end
+
+-- Right after loading a save the cache is empty: fill everything at once
+local function start(force, tick)
+  read_settings()
+  cache.force = force
+  cache.qualities = unlocked_qualities(force)
+  local ok, seed = pcall(function() return game.surfaces[1].map_gen_settings.seed end)
+  cache.seed = ok and seed and tostring(seed) or nil
+
+  for _, surface in pairs(game.surfaces) do
+    full_scan(surface.index)
+    for key in pairs(PERIODS) do update_surface(surface.index, key) end
+  end
+  write_file()
+
+  cache.next_cycle = tick + interval
+  cache.next_scan = tick + SCAN_INTERVAL
+  cache.next_slow = tick + SLOW_INTERVAL
+  cache.next_pass = tick
+  cache.ready = true
+end
+
+script.on_event(defines.events.on_tick, function(event)
+  local tick = event.tick
   if not cache.ready then
-    for _, surface in pairs(game.surfaces) do scan_surface(surface, force) end
-    for key in pairs(PERIODS) do update_period(force, key) end
-    write_file(force)
-    cache.ready = true
+    local force = game.forces["player"]
+    if force then start(force, tick) end
     return
   end
+  if tick >= cache.next_cycle then start_cycle(tick) end
+  run_next_job()
+  if check_machines then machine_step(tick) end
+end)
 
-  if tick % SCAN_INTERVAL == 50 then
-    for _, surface in pairs(game.surfaces) do scan_surface(surface, force) end
-  end
-
-  if tick % INTERVAL == 0 then
-    update_period(force, "m1")
-    write_file(force)
-  elseif tick % SLOW_INTERVAL == 100 then
-    update_period(force, "m10")
-  elseif tick % SLOW_INTERVAL == 200 then
-    update_period(force, "h1")
+script.on_event(defines.events.on_runtime_mod_setting_changed, function(event)
+  if not cache.ready or (event.setting ~= SETTING_INTERVAL and event.setting ~= SETTING_MACHINES) then return end
+  local was_checking = check_machines
+  read_settings()
+  cache.next_cycle = math.min(cache.next_cycle, event.tick + interval)
+  if not check_machines then
+    clear_machines()
+  elseif not was_checking then
+    cache.next_scan = event.tick -- find the machines right away
   end
 end)

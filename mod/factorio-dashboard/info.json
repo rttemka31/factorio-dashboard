@@ -1,10 +1,10 @@
 {
   "name": "factorio-dashboard",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "title": "Factorio Dashboard",
   "author": "rttemka31",
   "homepage": "https://github.com/rttemka31/factorio-dashboard",
-  "description": "Writes production, power and research statistics to a file every 5 seconds, so a web dashboard on a second monitor or a phone can show them live.",
+  "description": "Writes production, power, research, idle machine and enemy statistics to a file every few seconds, so a web dashboard on a second monitor or a phone can show them live.",
   "factorio_version": "2.0",
   "dependencies": ["base >= 2.0"]
 }

@@ -1,6 +1,6 @@
 # 📊 Factorio Dashboard
 
-A live dashboard for Factorio 2.0 (Space Age too) that you keep open on a second monitor or a phone. A small mod writes statistics from the game every 5 seconds, a tiny Node.js server serves them as a web page: what your factory produces and consumes, whether there's enough power, and how far along the research is.
+A live dashboard for Factorio 2.0 (Space Age too) that you keep open on a second monitor or a phone. A small mod writes statistics from the game every few seconds, a tiny Node.js server serves them as a web page: what your factory produces and consumes, which machines stand idle and why, whether there's enough power, how far along the research is and what the enemies are up to. It can also beep when something goes wrong.
 
 ## What's inside
 
@@ -9,13 +9,17 @@ A live dashboard for Factorio 2.0 (Space Age too) that you keep open on a second
 | 📦 **Production** | Produced, consumed and balance per minute for every item and fluid, averaged over 1 minute, 10 minutes or 1 hour; deficits in red; search and sorting |
 | 🗂️ **Categories** | Items are grouped like the in-game crafting tabs: resources, materials, intermediates, science, other planets, logistics, production, space, combat |
 | ⚙️ **Machine only** | A separate tab with items that can't be crafted by hand: plates, plastic, engines and so on |
-| 📈 **Charts** | A sparkline for the last 30 minutes in every row, a big chart with a scale when you click a row |
+| 🏭 **Idle machines** | How many assemblers, furnaces, drills and labs of every recipe are working, and how many are waiting for ingredients, have a full output or no power — the bottlenecks at a glance |
+| 📈 **Charts** | A sparkline in every row, a big chart with a scale when you click a row. The period buttons switch charts between the last 30 minutes, 3 hours and 12 hours; the history survives a server restart |
 | ★ **Favorites** | Star the items you watch, and they stay at the top of the list |
-| ⚡ **Electricity** | Consumption now and on average, generator load with a "not enough power" warning, a 30-minute chart, top consumers and what produces the power |
-| 🔬 **Research** | Current technology, progress, time left, science packs used / required with production rates, the research queue |
+| ⚡ **Electricity** | Consumption now and on average, generator load with a "not enough power" warning, accumulator charge, a chart, top consumers and what produces the power |
+| 🔬 **Research** | Current technology, progress, time left, science packs used / required with production rates, the research queue with an estimate for every technology |
+| 👾 **Enemies and pollution** | Evolution and what drives it (time, pollution, destroyed nests), pollution in the air, emitted vs absorbed, buildings lost and where the last attack was |
+| 🔔 **Alerts** | A banner, a sound and a system notification: a favorite item or a science pack in deficit for 5 minutes, the power grid at its limit, accumulators running out, research finished with an empty queue, an attack |
 | 🌍 **Planets** | Switch between Nauvis, Vulcanus, Fulgora, Gleba, Aquilo and space platforms |
 | 🌐 **Languages** | English and Russian interface; item, building and technology names come from the game's own translations |
 | 📱 **Phone** | Opens on any phone in the same Wi-Fi network, the layout adapts to small screens |
+| 🛠️ **Mod settings** | Update interval and idle machine checks can be changed in game, without restarting |
 
 ## 📸 Screenshots
 
@@ -42,7 +46,7 @@ cd factorio-dashboard
 
 4. Open http://localhost:3000.
 
-The first numbers show up about 5 seconds after the save is loaded. Charts fill up as the game runs.
+The first numbers show up about 5 seconds after the save is loaded, idle machines within a minute. Charts fill up as the game runs.
 
 ## 💻 One-click launch (Windows)
 
@@ -58,7 +62,32 @@ The first time the server starts, Windows may ask whether Node.js can use the ne
 
 If you don't want the dashboard visible in your local network at all, start the server with `HOST=127.0.0.1`.
 
+## 🔔 Alerts
+
+Click the bell in the top right corner to turn on sound and system notifications (the browser asks for permission once). The banner under the header works even with the bell off. An alert fires when:
+
+- an item you starred, or a science pack the current research uses, has been consumed faster than produced for 5 minutes;
+- the power grid is loaded to 97% or more;
+- accumulators are below 10% and still giving out power;
+- the research is done and the queue is empty;
+- enemies destroyed some of your buildings (with coordinates).
+
+Click an alert to jump to its planet and item, click × to hide it.
+
+Alerts only work while the page is open (a background tab is fine). On a phone the browser doesn't allow system notifications for a plain `http://` address, so there you get the banner and the sound, and only while the screen is on.
+
 ## Settings
+
+### Mod
+
+In game: **Settings → Mod settings → Map**.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Update interval | 5 s | How often the statistics file is written. On a very large base a longer interval saves a little UPS |
+| Check idle machines | on | Turn it off if you don't need the Idle machines tab |
+
+### Server
 
 The server is configured with environment variables, all of them optional:
 
@@ -74,9 +103,11 @@ The server is configured with environment variables, all of them optional:
 - Like any mod, it turns off Steam achievements for the save.
 - In multiplayer every player needs the mod (the game requires the same mods for everyone), and the dashboard shows the statistics of the computer it runs on.
 - Statistics are collected for the `player` force only.
-- Chart history lives in the server's memory: the last 30 minutes of game time, starting over when the server restarts.
+- Charts are filled by the server while it runs: if the server was off, that time is a gap. The history is kept for 12 hours of game time in `script-output/dashboard/history.json`; another map starts a new one.
+- Idle machines are snapshots taken every 10 seconds and averaged over a minute, so a machine that waits a moment for an inserter can show up as "waiting for ingredients" now and then.
 - Generator load is counted against the maximum output of all generators: a steam engine without steam still counts, solar panels count at their daytime peak.
-- Electric poles and generators are rescanned once a minute, so a new generator shows up in the load with a delay.
+- Buildings (poles, generators, machines) are searched for once a minute, so a new one shows up with a delay.
+- Writing the statistics file takes the game a few milliseconds each time, mostly the disk itself. On a huge base raise the update interval in the mod settings.
 - There's no login: anyone in your local network who knows the address can see the page (read only).
 
 ## How it works
@@ -85,7 +116,7 @@ The server is configured with environment variables, all of them optional:
 Factorio + mod  ──every 5 s──▶  script-output/dashboard/stats.json  ◀──  server.js  ──▶  browser / phone
 ```
 
-The mod uses the game's own production statistics (the same numbers as in the Production window) and writes them to a file. The server reads that file, keeps 30 minutes of history for charts, and serves icons and names straight from the game's `data` folder.
+The mod uses the game's own production, power and pollution statistics (the same numbers as in the game windows), checks machine statuses in small batches and writes everything to a file. Work is spread over ticks, so the game doesn't stutter: one surface per tick, buildings are searched for only around the base. The server reads the file, keeps the chart history, estimates the research time and tracks deficits for the alerts, and serves icons and names straight from the game's `data` folder.
 
 ## Structure
 
@@ -93,12 +124,13 @@ Lua for the mod, Node.js with built-in modules only for the server, plain HTML, 
 
 ```
 mod/factorio-dashboard/     the Factorio mod
-    control.lua             collects production, power and research statistics, writes stats.json
+    control.lua             collects production, power, research, machine and enemy statistics, writes stats.json
+    settings.lua            mod settings: update interval, idle machine checks
     info.json               mod name, version, dependencies
     changelog.txt           version history (shown in the in-game mod manager)
-    locale/                 mod name and description in English and Russian
+    locale/                 mod name, description and settings in English and Russian
     thumbnail.png           mod icon
-server.js                   web server: the page, stats, chart history, icons and translations
+server.js                   web server: the page, stats, chart history, research estimate, icons and translations
 public/index.html           the dashboard page
 start.bat                   one-click launch on Windows
 docs/screenshots/           screenshots for this README
