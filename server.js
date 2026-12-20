@@ -385,6 +385,24 @@ function handleIcon(res, kind, name) {
   fs.createReadStream(file).pipe(res);
 }
 
+// Page icons and the web app manifest (the page itself is served on "/")
+const STATIC_FILES = {
+  '/icon.svg': 'image/svg+xml',
+  '/favicon.ico': 'image/x-icon',
+  '/apple-touch-icon.png': 'image/png',
+  '/icon-192.png': 'image/png',
+  '/icon-512.png': 'image/png',
+  '/manifest.webmanifest': 'application/manifest+json',
+};
+
+function sendStatic(res, p) {
+  fs.readFile(path.join(PUBLIC_DIR, p.slice(1)), (err, body) => {
+    if (err) return send(res, 404, 'text/plain', 'not found');
+    res.writeHead(200, { 'Content-Type': STATIC_FILES[p], 'Cache-Control': 'max-age=86400' });
+    res.end(body);
+  });
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
@@ -400,6 +418,7 @@ const server = http.createServer((req, res) => {
   }
   if (p.startsWith('/icons/tech/')) return handleIcon(res, 'tech', p.slice('/icons/tech/'.length));
   if (p.startsWith('/icons/')) return handleIcon(res, 'item', p.slice('/icons/'.length));
+  if (Object.hasOwn(STATIC_FILES, p)) return sendStatic(res, p);
   if (p === '/') {
     return fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (err, html) => {
       if (err) return send(res, 500, 'text/plain', 'index.html missing');

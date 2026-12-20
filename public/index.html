@@ -4,41 +4,106 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Factorio Dashboard</title>
+<meta name="theme-color" content="#2b2927">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <style>
   :root {
+    color-scheme: dark;
     --bg: #1b1a19; --panel: #2b2927; --card: #252321; --row: #312f2c; --line: #3d3a36;
     --text: #e8e2d6; --muted: #9b958a; --accent: #f0a63a;
     --good: #7fcf5a; --warn: #f0c93a; --bad: #ff6a55;
+    --thumb: #4a4640; --thumb-hover: #6b655c;
+    --head-h: 70px; /* page header height, kept up to date by the script */
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 "Segoe UI", system-ui, sans-serif; }
+  ::selection { background: rgba(240, 166, 58, .35); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button, label, tr[data-key], .alert-row { -webkit-tap-highlight-color: transparent; }
+
+  /* Scrollbars: thin rounded thumb instead of the classic grey bar */
+  ::-webkit-scrollbar { width: 12px; height: 12px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: var(--thumb) padding-box; border: 3px solid transparent; border-radius: 8px;
+  }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--thumb-hover); }
+  ::-webkit-scrollbar-thumb:active { background-color: var(--accent); }
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: var(--thumb) transparent; }
+  }
+
   header {
     position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
-    padding: 14px 24px; background: var(--panel); border-bottom: 2px solid #000;
+    padding: 14px 24px; background: var(--panel); border-bottom: 2px solid #000; box-shadow: 0 4px 18px rgba(0, 0, 0, .3);
   }
-  h1 { margin: 0 12px 0 0; font-size: 21px; color: var(--accent); }
+  h1 { display: flex; align-items: center; gap: 10px; margin: 0 12px 0 0; font-size: 21px; color: var(--accent); white-space: nowrap; }
+  h1 img { display: block; width: 32px; height: 32px; }
   h2 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
   select, input[type=search], .btn {
     background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 8px 12px; font: inherit;
+    transition: border-color .15s, color .15s, background-color .15s;
   }
-  .btn { cursor: pointer; }
-  .btn:hover { border-color: var(--accent); }
+  .btn, select { cursor: pointer; }
+  .btn:hover, select:hover { border-color: var(--accent); }
   .btn.on { color: var(--accent); border-color: var(--accent); }
-  input[type=search] { width: 260px; }
+  select {
+    appearance: none; padding-right: 34px;
+    background: var(--bg) no-repeat right 12px center / 12px 8px
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%239b958a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  option { background: var(--panel); color: var(--text); }
+  input[type=search] {
+    width: 260px; padding-left: 36px;
+    background: var(--bg) no-repeat 12px center / 16px
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='5' fill='none' stroke='%239b958a' stroke-width='1.8'/%3E%3Cpath d='M11 11l3.5 3.5' stroke='%239b958a' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+  }
+  input[type=search]:hover { border-color: #5a554e; }
+  input[type=search]:focus { border-color: var(--accent); outline: none; }
+  input[type=search]::placeholder { color: #77716a; }
+  input[type=search]::-webkit-search-cancel-button {
+    appearance: none; width: 14px; height: 14px; cursor: pointer;
+    background: no-repeat center / 14px
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 3l8 8M11 3l-8 8' stroke='%239b958a' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+  }
   .seg { display: flex; }
   .seg button {
     background: var(--bg); color: var(--muted); border: 1px solid var(--line); border-left: none; padding: 8px 18px; font: inherit; cursor: pointer;
+    transition: color .15s, background-color .15s;
   }
   .seg button:first-child { border-left: 1px solid var(--line); border-radius: 5px 0 0 5px; }
   .seg button:last-child { border-radius: 0 5px 5px 0; }
+  .seg button:not(.active):hover { color: var(--text); background: #262421; }
+  .seg button:focus-visible { outline-offset: -2px; }
   .seg button.active { background: var(--accent); color: #000; border-color: var(--accent); }
-  label { color: var(--muted); display: flex; gap: 8px; align-items: center; cursor: pointer; }
-  input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+  label { color: var(--muted); display: flex; gap: 10px; align-items: center; cursor: pointer; transition: color .15s; }
+  label:hover { color: var(--text); }
+  /* Checkbox drawn by hand: orange box with a dark tick */
+  input[type=checkbox] {
+    appearance: none; display: inline-grid; place-content: center; flex: none; margin: 0; width: 20px; height: 20px;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 5px; cursor: pointer;
+    transition: background-color .15s, border-color .15s;
+  }
+  input[type=checkbox]::before {
+    content: ""; width: 12px; height: 10px; background: #1b1a19; transform: scale(0); transition: transform .12s ease-out;
+    clip-path: polygon(0 55%, 15% 40%, 38% 63%, 85% 5%, 100% 20%, 38% 95%);
+  }
+  label:hover input[type=checkbox] { border-color: var(--accent); }
+  input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+  input[type=checkbox]:checked::before { transform: scale(1); }
   .header-right { margin-left: auto; display: flex; gap: 14px; align-items: center; position: relative; }
+  .header-right > .btn, .header-right > select { align-self: stretch; } /* same height as the selects */
   #status { color: var(--muted); font-size: 15px; }
   #status.ok::before, #status.stale::before { content: "●"; margin-right: 6px; }
-  #status.ok::before { color: var(--good); }
+  #status.ok::before { color: var(--good); animation: live 2.4s ease-in-out infinite; }
   #status.stale::before { color: var(--bad); }
+  @keyframes live { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before { animation: none !important; transition: none !important; }
+  }
   #phone-box {
     position: absolute; right: 0; top: calc(100% + 10px); z-index: 3; width: 320px;
     background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.5);
@@ -49,8 +114,9 @@
   #alerts { display: grid; gap: 8px; padding: 14px 24px 0; max-width: 2200px; }
   .alert-row {
     display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 6px; cursor: pointer; font-weight: 600;
-    background: rgba(255,106,85,.13); border: 1px solid rgba(255,106,85,.4);
+    background: rgba(255,106,85,.13); border: 1px solid rgba(255,106,85,.4); transition: background-color .15s;
   }
+  .alert-row:hover { background: rgba(255,106,85,.2); }
   .alert-row .dismiss {
     margin-left: auto; background: none; border: none; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; padding: 0 4px;
   }
@@ -64,23 +130,29 @@
   .list-area { grid-area: list; }
   .sidebar {
     grid-area: side; display: flex; flex-direction: column; gap: 20px;
-    position: sticky; top: 88px; max-height: calc(100vh - 108px); overflow-y: auto;
+    position: sticky; top: calc(var(--head-h) + 20px); max-height: calc(100vh - var(--head-h) - 40px); overflow-y: auto;
   }
+  /* The sidebar's own scrollbar shows up only under the mouse */
+  .sidebar::-webkit-scrollbar-thumb { background-color: transparent; }
+  .sidebar:hover::-webkit-scrollbar-thumb { background-color: var(--thumb); }
+  .sidebar:hover::-webkit-scrollbar-thumb:hover { background-color: var(--thumb-hover); }
   /* Narrow window: cards go above the list */
   @media (max-width: 1100px) {
     main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "side" "list"; }
-    .sidebar {
-      position: static; max-height: none; overflow: visible;
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); align-items: start;
-    }
+    /* Columns instead of a grid: a short card doesn't leave a hole next to the tall power card */
+    .sidebar { position: static; max-height: none; overflow: visible; display: block; columns: 2 380px; column-gap: 20px; margin-bottom: -20px; }
+    .sidebar > .card { break-inside: avoid; margin-bottom: 20px; }
   }
 
   /* Cards */
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 20px 22px; }
+  .card {
+    background: linear-gradient(180deg, #292624, var(--card) 140px); border: 1px solid var(--line); border-radius: 8px; padding: 20px 22px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04), 0 6px 20px rgba(0, 0, 0, .18);
+  }
   .big { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .sub { color: var(--muted); font-size: 15px; }
   .bar { height: 12px; background: var(--bg); border-radius: 6px; overflow: hidden; margin: 12px 0 8px; }
-  .bar > div { height: 100%; background: var(--good); transition: width .4s; }
+  .bar > div { height: 100%; background: var(--good); border-radius: 6px; transition: width .4s; }
   .bar.warn > div { background: var(--warn); }
   .bar.bad > div { background: var(--bad); }
   .alert { margin-top: 10px; padding: 8px 12px; border-radius: 5px; background: rgba(255,106,85,.15); color: var(--bad); font-weight: 600; }
@@ -112,13 +184,17 @@
   /* Table */
   .toolbar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-bottom: 10px; }
   table { width: 100%; border-collapse: collapse; }
+  /* Column titles stay in view under the page header (the whole thead: separate sticky cells show seams);
+     a shadow instead of a border, which a sticky header loses */
+  thead { position: sticky; top: var(--head-h); z-index: 1; background: var(--bg); }
   th {
-    text-align: right; color: var(--muted); font-weight: 600; padding: 10px 14px; border-bottom: 1px solid var(--line);
-    user-select: none; white-space: nowrap;
+    box-shadow: inset 0 -1px 0 var(--line);
+    text-align: right; color: var(--muted); font-weight: 600; padding: 10px 14px; user-select: none; white-space: nowrap;
   }
-  th[data-key] { cursor: pointer; }
+  th[data-key] { cursor: pointer; transition: color .15s; }
+  th[data-key]:hover { color: var(--text); }
   th:first-child { text-align: left; }
-  th.sorted { color: var(--accent); }
+  th.sorted, th.sorted:hover { color: var(--accent); }
   td { padding: 8px 14px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
   td:first-child { text-align: left; }
   tbody tr[data-key] { cursor: pointer; }
@@ -153,8 +229,12 @@
   @media (max-width: 700px) {
     body { font-size: 15px; }
     header { position: static; padding: 10px 12px; gap: 10px; }
-    h1 { font-size: 17px; margin-right: 0; }
-    .header-right { margin-left: 0; width: 100%; justify-content: space-between; }
+    h1 { font-size: 17px; margin-right: 0; gap: 8px; }
+    h1 img { width: 26px; height: 26px; }
+    thead { top: 0; }
+    /* 16px and up: iOS doesn't zoom the page in when the field gets focus */
+    select, input[type=search] { font-size: 16px; }
+    .header-right { margin-left: 0; width: 100%; justify-content: space-between; gap: 10px; }
     #status { font-size: 13px; }
     #phone-box { left: 0; right: auto; width: 100%; }
     #alerts { padding: 12px 12px 0; }
@@ -163,8 +243,8 @@
     .big { font-size: 28px; }
     .seg button { padding: 8px 12px; }
     input[type=search] { width: 100%; }
-    th, td { padding: 7px 5px; }
-    th { white-space: normal; font-size: 13px; }
+    th, td { padding: 7px 4px; }
+    th { white-space: normal; font-size: 12px; }
     th.trend, td.trend { display: none; }
     /* Idle machines: "working / total" instead of separate columns */
     .col-n, .col-x, td .share { display: none; }
@@ -176,12 +256,13 @@
     #tabs button { flex: 1 1 auto; padding: 8px 6px; font-size: 13px; }
     .icon { width: 28px; height: 28px; background-size: auto 28px; }
     .name { gap: 8px; }
+    .star { font-size: 18px; padding: 0; }
   }
 </style>
 </head>
 <body>
 <header>
-  <h1>Factorio Dashboard</h1>
+  <h1><img src="/icon.svg" alt="">Factorio Dashboard</h1>
   <select id="surface" data-i18n-title="surface"></select>
   <div class="seg" id="periods" data-i18n-title="periodHint">
     <button data-period="m1" class="active" data-i18n="m1"></button>
@@ -251,7 +332,7 @@
       colName: 'Название', colTrend: { m1: 'За 30 мин', m10: 'За 3 ч', h1: 'За 12 ч' },
       colProduced: 'Произведено / мин', colConsumed: 'Потреблено / мин', colBalance: 'Баланс / мин',
       colMachines: 'Машин', colWorking: 'Работают', colNoInput: 'Ждут ингредиенты', colOutputFull: 'Выход забит',
-      colNoPower: 'Нет энергии', colOther: 'Другое', colShort: { i: 'Ждут', o: 'Забиты', p: 'Энергия' },
+      colNoPower: 'Нет энергии', colOther: 'Другое', colShort: { i: 'Ждут', o: 'Забиты', p: 'Энергия', made: 'Выпуск', used: 'Расход', net: 'Баланс' },
       colNoPowerHint: 'Не хватает электричества или топлива',
       colOtherHint: 'Нет рецепта, выключены сигналом, нечего исследовать и т. п.',
       idleSections: { recipe: 'Производство', resource: 'Добыча', entity: 'Лаборатории и прочее' },
@@ -317,7 +398,7 @@
       colName: 'Name', colTrend: { m1: 'Last 30 min', m10: 'Last 3 h', h1: 'Last 12 h' },
       colProduced: 'Produced / min', colConsumed: 'Consumed / min', colBalance: 'Balance / min',
       colMachines: 'Machines', colWorking: 'Working', colNoInput: 'No ingredients', colOutputFull: 'Output full',
-      colNoPower: 'No power', colOther: 'Other', colShort: { i: 'Input', o: 'Full', p: 'Power' },
+      colNoPower: 'No power', colOther: 'Other', colShort: { i: 'Input', o: 'Full', p: 'Power', made: 'Made', used: 'Used', net: 'Net' },
       colNoPowerHint: 'Not enough electricity or fuel',
       colOtherHint: 'No recipe, disabled by a signal, nothing to research, etc.',
       idleSections: { recipe: 'Production', resource: 'Mining', entity: 'Labs and others' },
@@ -731,9 +812,9 @@
   const ITEM_COLUMNS = [
     { key: 'name', label: () => t('colName') },
     { cls: 'trend', label: () => t('colTrend')[state.period] },
-    { key: 'p', label: () => t('colProduced') },
-    { key: 'c', label: () => t('colConsumed') },
-    { key: 'b', label: () => t('colBalance') },
+    { key: 'p', label: () => t('colProduced'), short: () => t('colShort').made },
+    { key: 'c', label: () => t('colConsumed'), short: () => t('colShort').used },
+    { key: 'b', label: () => t('colBalance'), short: () => t('colShort').net },
   ];
   const IDLE_COLUMNS = [
     { key: 'name', label: () => t('colName') },
@@ -750,7 +831,7 @@
       const sorted = c.key && c.key === sort.key;
       return `<th${c.key ? ` data-key="${c.key}"` : ''} class="${c.cls || ''} ${sorted ? 'sorted' : ''}"${c.title ? ` title="${escapeHtml(c.title())}"` : ''}>`
         + (c.short ? `<span class="long">${c.label()}</span><span class="short">${c.short()}</span>` : c.label())
-        + `${sorted ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
+        + `${sorted ? (sort.dir > 0 ? '&nbsp;▲' : '&nbsp;▼') : ''}</th>`;
     }).join('') + '</tr>';
     const head = $('head');
     if (head.dataset.html !== html) {
@@ -1159,6 +1240,12 @@
   document.addEventListener('click', (e) => {
     if (!e.target.closest('#phone-box')) $('phone-box').hidden = true;
   });
+
+  // Sticky column titles and the sidebar sit right under the header, whatever its height
+  const header = document.querySelector('header');
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty('--head-h', `${header.getBoundingClientRect().height}px`);
+  }).observe(header);
 
   applyStaticTexts();
   loadLocale();

@@ -52,7 +52,7 @@ The first numbers show up about 5 seconds after the save is loaded, idle machine
 
 Double-click **`start.bat`**: the server starts in a console window and the dashboard opens in your browser. To stop it, close the window.
 
-To launch from the desktop, create a shortcut to `start.bat` (you can give it the Factorio icon).
+To launch from the desktop, create a shortcut to `start.bat` and give it the dashboard icon: shortcut **Properties → Change Icon…** → `public\favicon.ico`.
 
 ## 📱 On a phone
 
@@ -132,6 +132,7 @@ mod/factorio-dashboard/     the Factorio mod
     thumbnail.png           mod icon
 server.js                   web server: the page, stats, chart history, research estimate, icons and translations
 public/index.html           the dashboard page
+public/icon.svg             dashboard icon; favicon.ico, PNGs and manifest.webmanifest are made from it
 start.bat                   one-click launch on Windows
 docs/screenshots/           screenshots for this README
 ```
