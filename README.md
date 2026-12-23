@@ -1,4 +1,4 @@
-<h1><img src="./public/icon-512.png" width="35" height="35" alt="GameStore"> Factorio Dashboard</h1>
+<h1><img src="./public/icon-512.png" width="35" height="35" align="absbottom" alt="GameStore"> Factorio Dashboard</h1>
 
 A live dashboard for Factorio 2.0 (Space Age too) that you keep open on a second monitor or a phone. A small mod writes statistics from the game every few seconds, a tiny Node.js server serves them as a web page: what your factory produces and consumes, which machines stand idle and why, whether there's enough power, how far along the research is and what the enemies are up to. It can also beep when something goes wrong.
 
