@@ -1,5 +1,6 @@
 -- Periodically dumps production, power, research, machine and enemy statistics to
--- script-output/dashboard/stats.json, where the dashboard server picks them up.
+-- script-output/dashboard/stats.json, where the dashboard server picks them up. Things that
+-- rarely change (recipes, item groups) go to recipes.json.
 --
 -- Everything lives in a non-persistent cache that is rebuilt after loading a save. It only
 -- feeds the output file, never game state, so it can't cause desyncs. Work is spread over
@@ -7,6 +8,7 @@
 -- machines are checked in small batches.
 
 local OUTPUT_FILE = "dashboard/stats.json"
+local RECIPES_FILE = "dashboard/recipes.json"
 local SLOW_INTERVAL = 1800     -- ticks (30 s): 10-minute and 1-hour rates change slowly
 local SCAN_INTERVAL = 3600     -- ticks (60 s): find poles, generators, accumulators and machines again
 local STRIPE = 128             -- tiles: height of the area searched in one tick
@@ -14,6 +16,7 @@ local MARGIN = 32              -- tiles searched around the known area of the ba
 local MACHINE_PASS = 600       -- ticks (10 s) between two checks of all machines
 local MACHINE_BATCH = 100      -- machines checked per tick
 local MACHINE_WINDOW = 6       -- checks averaged together (6 x 10 s = 1 minute)
+local MISSING_SAMPLE = 3       -- waiting machines of each recipe that are checked for missing ingredients
 local ACCUMULATOR_SAMPLE = 100 -- accumulators the charge is read from
 local ATTACK_GAP = 3600        -- ticks without losses after which the next loss starts a new attack
 local LOSS_WINDOW = 216000     -- ticks (1 hour) of losses to remember
@@ -50,13 +53,15 @@ for column, names in pairs({
 end
 
 --   surfaces[name] = {items, fluids, power, machines, enemy} -- what goes into the file
---   scan[surface_index] = {poles, capacity, solar, accumulators, buffer, machines, keys}
+--   scan[surface_index] = {poles, capacity, solar, accumulators, buffer, machines, keys, speeds, outputs}
 --   scanning[surface_index] = the same, while a new search is in progress
 --   bounds[surface_index] = {x1, y1, x2, y2} of the base: buildings of the types searched for
 --   windows[surface_index] = last MACHINE_WINDOW machine checks
 --   losses[surface_name] = {ticks = {...}, attack = {start, last, count, x, y, name}}
+--   groups[item_name] = {group, subgroup, machine_only} of every item seen in the statistics
+--   recipes_dirty = true when recipes.json has to be written again
 local cache = {
-  surfaces = {}, scan = {}, scanning = {}, bounds = {}, windows = {}, losses = {},
+  surfaces = {}, scan = {}, scanning = {}, bounds = {}, windows = {}, losses = {}, groups = {},
   jobs = {}, job_index = 1,
 }
 local interval, check_machines -- from mod settings
@@ -232,7 +237,7 @@ local function output_of(entity)
 end
 
 local function new_scan()
-  return {poles = {}, capacity = 0, solar = 0, accumulators = {}, buffer = 0, machines = {}, keys = {}, seen = {}}
+  return {poles = {}, capacity = 0, solar = 0, accumulators = {}, buffer = 0, machines = {}, keys = {}, speeds = {}, outputs = {}, seen = {}}
 end
 
 local function add_entity(scan, entity)
@@ -473,7 +478,52 @@ local function machine_key(entity)
   return false -- assembler without a recipe: not part of production
 end
 
-local function empty_counts() return {n = 0, w = 0, i = 0, o = 0, p = 0, x = 0} end
+-- n = machines, w/i/o/p/x = how many are in each state, s = total crafting speed,
+-- q = the same with the productivity bonus (what comes out)
+local COLUMNS = {"n", "w", "i", "o", "p", "x", "s", "q"}
+local function empty_counts() return {n = 0, w = 0, i = 0, o = 0, p = 0, x = 0, s = 0, q = 0, m = {}, checked = 0} end
+
+-- Crafting speed with modules and beacons, and the same with the productivity bonus
+local function machine_speed(entity)
+  local speed = entity.crafting_speed
+  return speed, speed * (1 + entity.productivity_bonus)
+end
+
+local CRAFTER_INPUT = defines.inventory.crafter_input or defines.inventory.assembling_machine_input
+local ingredients_cache = {} -- "recipe:name" -> ingredients
+
+-- Looks into a waiting machine: which ingredients are not enough for one craft
+local function note_missing(entity, key, counts)
+  counts.checked = counts.checked + 1
+  local ingredients = ingredients_cache[key]
+  if not ingredients then
+    local recipe = prototypes.recipe[string.sub(key, #"recipe:" + 1)]
+    ingredients = recipe and recipe.ingredients or {}
+    ingredients_cache[key] = ingredients
+  end
+  local _, quality = entity.get_recipe()
+  local inventory = entity.get_inventory(CRAFTER_INPUT)
+  for _, ingredient in pairs(ingredients) do
+    local name, have = ingredient.name, 0
+    if ingredient.type == "fluid" then
+      have = entity.get_fluid_count(name)
+    elseif inventory then
+      have = inventory.get_item_count(quality and {name = name, quality = quality.name} or name)
+    end
+    if have < ingredient.amount then counts.m[name] = (counts.m[name] or 0) + 1 end
+  end
+end
+
+-- {name = count} -> names, the most common first
+local function sorted_names(counts)
+  local names = {}
+  for name in pairs(counts) do names[#names + 1] = name end
+  table.sort(names, function(a, b)
+    if counts[a] ~= counts[b] then return counts[a] > counts[b] end
+    return a < b
+  end)
+  return names
+end
 
 -- Averages the last checks of every surface into entry.machines
 local function finish_machine_pass(pass)
@@ -489,11 +539,19 @@ local function finish_machine_pass(pass)
       for key, c in pairs(counts) do
         local r = result[key] or empty_counts()
         result[key] = r
-        for column, v in pairs(c) do r[column] = r[column] + v end
+        for _, column in ipairs(COLUMNS) do r[column] = r[column] + c[column] end
+        for name, v in pairs(c.m) do r.m[name] = (r.m[name] or 0) + v end
       end
     end
     for _, r in pairs(result) do
-      for column, v in pairs(r) do r[column] = math.floor(v / #window * 10 + 0.5) / 10 end
+      for _, column in ipairs(COLUMNS) do
+        local precision = (column == "s" or column == "q") and 100 or 10
+        r[column] = math.floor(r[column] / #window * precision + 0.5) / precision
+      end
+      if r.q == r.s then r.q = nil end
+      if r.s == 0 then r.s = nil end -- labs and drills have no crafting speed
+      r.m = next(r.m) and sorted_names(r.m) or nil
+      r.checked = nil
     end
     local entry = (next(result) or cache.surfaces[surface.name]) and surface_entry(surface)
     if entry then entry.machines = next(result) and result or nil end
@@ -522,6 +580,7 @@ local function machine_step(tick)
       return
     end
     local machines, keys = item.scan.machines, item.scan.keys
+    local speeds, outputs = item.scan.speeds, item.scan.outputs
     local last = math.min(#machines, pass.i + budget - 1)
     local counts = pass.counts[item.index] or {}
     pass.counts[item.index] = counts
@@ -533,6 +592,9 @@ local function machine_step(tick)
           local ok, result = pcall(machine_key, entity)
           key = ok and result or false
           keys[i] = key
+          if key and entity.type ~= "mining-drill" and entity.type ~= "lab" then
+            speeds[i], outputs[i] = machine_speed(entity)
+          end
         end
         if key then
           local c = counts[key]
@@ -543,6 +605,11 @@ local function machine_step(tick)
           local column = STATUS_COLUMN[entity.status] or "x"
           c.n = c.n + 1
           c[column] = c[column] + 1
+          if speeds[i] then
+            c.s = c.s + speeds[i]
+            c.q = c.q + outputs[i]
+            if column == "i" and c.checked < MISSING_SAMPLE then pcall(note_missing, entity, key, c) end
+          end
         end
       end
     end
@@ -648,17 +715,23 @@ local function collect_research(force)
 end
 
 -- ---------- output ----------
+-- Building the JSON and writing the file take milliseconds each, so they get separate ticks
 
-local function write_file()
+local function encode_stats()
   local tick = game.tick
-  local surfaces, groups = {}, {}
+  local surfaces = {}
   for _, surface in pairs(game.surfaces) do
     local entry = cache.surfaces[surface.name]
     if entry then
       attach_losses(surface.name, entry, tick)
       if next(entry.items) or next(entry.fluids) or next(entry.power) or entry.machines or entry.enemy then
         surfaces[surface.name] = entry
-        for name in pairs(entry.items) do groups[name] = item_group(name) end
+        for name in pairs(entry.items) do
+          if not cache.groups[name] then
+            cache.groups[name] = item_group(name)
+            cache.recipes_dirty = true
+          end
+        end
       end
     end
   end
@@ -669,10 +742,48 @@ local function write_file()
     seed = cache.seed,
     research = collect_research(cache.force),
     surfaces = surfaces,
-    groups = groups,
   }
-  helpers.write_file(OUTPUT_FILE, helpers.table_to_json(data), false)
+  cache.stats_json = helpers.table_to_json(data)
 end
+
+local function write_stats()
+  helpers.write_file(OUTPUT_FILE, cache.stats_json, false)
+  cache.stats_json = nil
+end
+
+-- {{name, amount, 1 if it's a fluid}, ...}; random amounts are averaged
+local function recipe_side(list)
+  local result = {}
+  for _, entry in pairs(list) do
+    local amount = entry.amount or ((entry.amount_min or 0) + (entry.amount_max or 0)) / 2
+    amount = amount * (entry.probability or 1) + (entry.extra_count_fraction or 0)
+    amount = math.floor(amount * 10000 + 0.5) / 10000 -- uranium-235 comes out with a chance of 0.007
+    result[#result + 1] = {entry.name, amount, entry.type == "fluid" and 1 or nil}
+  end
+  return result
+end
+
+-- Recipes the player can use now: {t = seconds, i = ingredients, p = products}
+local function encode_recipes()
+  local recipes = {}
+  for name, recipe in pairs(cache.force.recipes) do
+    if recipe.enabled and not recipe.hidden then
+      recipes[name] = {t = recipe.energy, i = recipe_side(recipe.ingredients), p = recipe_side(recipe.products)}
+    end
+  end
+  cache.recipes_json = helpers.table_to_json({recipes = recipes, groups = cache.groups})
+end
+
+local function write_recipes()
+  helpers.write_file(RECIPES_FILE, cache.recipes_json, false)
+  cache.recipes_json = nil
+end
+
+local function on_recipes_changed(event)
+  if event.research.force == cache.force then cache.recipes_dirty = true end
+end
+script.on_event(defines.events.on_research_finished, on_recipes_changed)
+script.on_event(defines.events.on_research_reversed, on_recipes_changed)
 
 -- ---------- scheduling ----------
 
@@ -699,7 +810,13 @@ local function start_cycle(tick)
       push(update_surface, index, "h1")
     end
   end
-  push(write_file)
+  push(encode_stats)
+  push(write_stats)
+  if cache.recipes_dirty then
+    cache.recipes_dirty = false
+    push(encode_recipes)
+    push(write_recipes)
+  end
 end
 
 -- Right after loading a save the cache is empty: fill everything at once
@@ -714,7 +831,9 @@ local function start(force, tick)
     full_scan(surface.index)
     for key in pairs(PERIODS) do update_surface(surface.index, key) end
   end
-  write_file()
+  encode_stats()
+  write_stats()
+  cache.recipes_dirty = true -- written with the first regular update
 
   cache.next_cycle = tick + interval
   cache.next_scan = tick + SCAN_INTERVAL

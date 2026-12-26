@@ -159,7 +159,7 @@
   .list { margin-top: 18px; display: grid; gap: 10px; }
   .list-row { display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center; font-size: 15px; }
   .list-row .mini { grid-column: 2 / 4; height: 5px; background: var(--bg); border-radius: 3px; margin-top: -6px; }
-  .list-row .mini > div { height: 100%; background: var(--accent); border-radius: 3px; }
+  .list-row .mini > div { height: 100%; background: var(--accent); border-radius: 3px; transition: width .4s; }
   .num { font-variant-numeric: tabular-nums; }
   .research-head { display: flex; gap: 16px; align-items: center; }
   .tech-icon { display: inline-block; width: 64px; height: 64px; flex: none; background: no-repeat 0 0 / auto 64px; border-radius: 5px; }
@@ -174,12 +174,35 @@
   .facts { display: grid; gap: 8px; margin-top: 14px; font-size: 15px; }
 
   /* Charts */
-  .chart { display: block; width: 100%; height: auto; margin-top: 14px; }
+  .chart { display: block; width: 100%; height: auto; margin-top: 14px; cursor: crosshair; touch-action: pan-y; }
   .chart text { fill: var(--muted); font-size: 13px; font-family: inherit; }
   .chart .grid { stroke: var(--line); stroke-width: 1; }
+  .cursor line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+  .cursor circle { stroke: var(--card); stroke-width: 2; }
+  #tip {
+    position: fixed; z-index: 5; pointer-events: none; padding: 8px 12px; font-size: 14px; white-space: nowrap;
+    background: rgba(27, 26, 25, .95); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+  }
+  #tip div { display: flex; align-items: center; gap: 8px; }
+  #tip i { width: 10px; height: 10px; border-radius: 50%; }
+  #tip b { margin-left: auto; padding-left: 14px; font-variant-numeric: tabular-nums; }
   .spark { display: block; }
   .legend { display: flex; gap: 18px; margin-top: 6px; font-size: 14px; color: var(--muted); }
   .legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+
+  /* Why an item runs short: a chain of steps down to the root cause */
+  .why { margin-top: 16px; font-size: 15px; }
+  .why h3 { margin: 0; font-size: 14px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+  .why h3 .sub { font-weight: 400; text-transform: none; letter-spacing: 0; }
+  .recipe { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 12px; }
+  .go { display: inline-flex; align-items: center; gap: 6px; padding: 0; background: none; border: none; color: inherit; font: inherit; text-align: left; }
+  button.go { cursor: pointer; color: var(--accent); }
+  button.go:hover { text-decoration: underline; }
+  .step { padding: 8px 14px; border-left: 3px solid var(--line); }
+  .step.root { border-left-color: var(--warn); background: rgba(255, 255, 255, .03); border-radius: 0 6px 6px 0; }
+  .step.fine { border-left-color: var(--good); }
+  .step-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-weight: 600; }
+  .step-head .sub { font-weight: 400; }
 
   /* Table */
   .toolbar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-bottom: 10px; }
@@ -314,9 +337,10 @@
     <div id="empty" class="empty" hidden></div>
   </section>
 </main>
+<div id="tip" hidden></div>
 <script>
   const POLL_MS = 2000;
-  const HISTORY_MS = 10000;
+  const HISTORY_MS = 20000;
   const STALE_MS = 15000;               // at least; longer if the mod writes less often
   const ATTACK_ALERT_TICKS = 2 * 60 * 60; // an attack stays on the alert list for 2 minutes after the last loss
 
@@ -366,7 +390,7 @@
       lastAttack: (ago, x, y) => `Последняя атака ${ago} назад, у [${x}, ${y}]`,
       attackLost: (n, what) => `уничтожено ${n}, последним — ${what}`,
       produced: 'Произведено', consumed: 'Потреблено', perMinute: 'в минуту',
-      ago: { m1: ['30 мин назад', '15 мин'], m10: ['3 ч назад', '1,5 ч'], h1: ['12 ч назад', '6 ч'] }, now: 'сейчас',
+      ago: { m1: ['30 мин назад', '15 мин'], m10: ['3 ч назад', '1,5 ч'], h1: ['12 ч назад', '6 ч'] }, now: 'сейчас', agoTime: (time) => `${time} назад`,
       noHistory: 'История копится — график появится через минуту.',
       updated: (s, gt) => `Обновлено ${s} с назад · время игры ${gt}`, paused: (gt) => `Игра на паузе или закрыта · время игры ${gt}`,
       noData: 'Нет данных от игры', serverDown: 'Сервер недоступен',
@@ -383,6 +407,25 @@
       alertResearch: 'Исследование закончено, а очередь пуста',
       alertAttack: (n, x, y, surface) => `Враги уничтожили построек: ${n}, у [${x}, ${y}] · ${surface}`,
       dismiss: 'Скрыть',
+      why: 'Почему не хватает', production: 'Производство', lastMinute: '· по данным за последнюю минуту',
+      needMod12: 'Чтобы узнать, почему чего-то не хватает, нужен мод версии 1.2.0 — перезапусти Факторио.',
+      takes: (sec) => `за ${sec} с`,
+      working: (w, n) => `работают ${w} из ${n}`,
+      causes: {
+        missing: (names) => `Ждут ингредиенты: ${names}.`,
+        few: (made, need, add) => `Почти не простаивают, но делают ${made} в мин, а нужно ${need}. Поставь ещё таких же: ≈ ${add}.`,
+        limit: (made) => `Работают на пределе: ${made} в мин. Поставь ещё хотя бы одну такую же машину.`,
+        delivery: (who) => `Выход забит, а потребители ждут: ${who}. Продукция не доезжает — проверь конвейеры и манипуляторы.`,
+        power: (n) => `Без энергии: ${n}. Не хватает электричества или топлива.`,
+        waiting: (n) => `Ждут: ${n}. Чего именно, мод ещё не определил.`,
+        other: (n) => `Стоят по другой причине: ${n}. Например, выключены сигналом или помечены на снос.`,
+        nobody: 'Ни одна машина этого не делает: расходуется запас.',
+        untracked: 'Делается не в машинах, за которыми следит мод: например, вручную, насосом или бойлером.',
+        enough: (full, need) => `Машин хватает: могут делать до ${full} в мин${need ? `, а нужно ${need}` : ''}.`,
+        enoughIdle: 'Машин хватает: они ждут, пока освободится выход.',
+      },
+      fromStock: 'Сейчас расход идёт из запаса.',
+      alsoAdd: (add) => `Но и машин мало: понадобится ещё ≈ ${add}.`,
       phoneHint: 'Открыть дашборд с телефона',
       phoneText: 'Открой этот адрес в браузере телефона. Телефон должен быть в той же Wi-Fi сети, что и компьютер.',
       phoneNone: 'Не нашёл адрес компьютера в локальной сети. Проверь, что компьютер подключён к Wi-Fi или роутеру.',
@@ -432,7 +475,7 @@
       lastAttack: (ago, x, y) => `Last attack ${ago} ago, at [${x}, ${y}]`,
       attackLost: (n, what) => `${n} destroyed, the last one — ${what}`,
       produced: 'Produced', consumed: 'Consumed', perMinute: 'per minute',
-      ago: { m1: ['30 min ago', '15 min'], m10: ['3 h ago', '1.5 h'], h1: ['12 h ago', '6 h'] }, now: 'now',
+      ago: { m1: ['30 min ago', '15 min'], m10: ['3 h ago', '1.5 h'], h1: ['12 h ago', '6 h'] }, now: 'now', agoTime: (time) => `${time} ago`,
       noHistory: 'Collecting history — the chart will appear in a minute.',
       updated: (s, gt) => `Updated ${s} s ago · game time ${gt}`, paused: (gt) => `Game paused or closed · game time ${gt}`,
       noData: 'No data from the game', serverDown: 'Server unavailable',
@@ -449,6 +492,25 @@
       alertResearch: 'Research finished and the queue is empty',
       alertAttack: (n, x, y, surface) => `Enemies destroyed ${n} buildings at [${x}, ${y}] · ${surface}`,
       dismiss: 'Hide',
+      why: 'Why it runs short', production: 'Production', lastMinute: '· from the last minute',
+      needMod12: 'To see why something runs short you need mod version 1.2.0: restart Factorio.',
+      takes: (sec) => `in ${sec} s`,
+      working: (w, n) => `${w} of ${n} working`,
+      causes: {
+        missing: (names) => `Waiting for ingredients: ${names}.`,
+        few: (made, need, add) => `Hardly ever idle, but make ${made} per min while ${need} is needed. Add more of the same: ≈ ${add}.`,
+        limit: (made) => `Working at their limit: ${made} per min. Add at least one more of the same.`,
+        delivery: (who) => `The output is full while the consumers wait: ${who}. The items don't get there: check the belts and inserters.`,
+        power: (n) => `Without power: ${n}. Not enough electricity or fuel.`,
+        waiting: (n) => `Waiting: ${n}. The mod hasn't found out for what yet.`,
+        other: (n) => `Stopped for another reason: ${n}. For example, switched off by a signal or marked for deconstruction.`,
+        nobody: 'No machine makes this: the stock is being used up.',
+        untracked: 'Not made in the machines the mod watches: by hand, by a pump or a boiler, for example.',
+        enough: (full, need) => `Enough machines: they can make up to ${full} per min${need ? `, ${need} is needed` : ''}.`,
+        enoughIdle: 'Enough machines: they are waiting for room in the output.',
+      },
+      fromStock: 'The stock is being used at the moment.',
+      alsoAdd: (add) => `There are too few machines as well: ≈ ${add} more will be needed.`,
       phoneHint: 'Open the dashboard on a phone',
       phoneText: 'Open this address in your phone\'s browser. The phone must be on the same Wi-Fi network as this computer.',
       phoneNone: 'Couldn\'t find this computer\'s local network address. Check that it\'s connected to Wi-Fi or a router.',
@@ -456,12 +518,35 @@
     },
   };
 
+  // The view (tab, period, surface, sorting, filter) survives a page reload
+  function loadView() {
+    let v = null;
+    try { v = JSON.parse(localStorage.getItem('fd-view')); } catch {}
+    v = v || {};
+    const pick = (value, allowed) => (allowed.includes(value) ? value : allowed[0]);
+    const sorting = (value, keys, fallback) => (value && keys.includes(value.key) && Math.abs(value.dir) === 1
+      ? { key: value.key, dir: value.dir } : fallback);
+    return {
+      tab: pick(v.tab, ['items', 'fluids', 'machine', 'idle']),
+      period: pick(v.period, ['m1', 'm10', 'h1']),
+      surface: typeof v.surface === 'string' ? v.surface : null,
+      sort: sorting(v.sort, ['name', 'p', 'c', 'b'], { key: 'p', dir: -1 }),
+      idleSort: sorting(v.idleSort, ['name', 'n', 'w', 'i', 'o', 'p', 'x'], { key: 'idle', dir: -1 }),
+      deficitOnly: v.deficitOnly === true,
+    };
+  }
+
+  function saveView() {
+    const { tab, period, surface, sort, idleSort, deficitOnly } = state;
+    localStorage.setItem('fd-view', JSON.stringify({ tab, period, surface, sort, idleSort, deficitOnly }));
+  }
+
   const savedLang = localStorage.getItem('fd-lang');
   const state = {
     lang: UI[savedLang] ? savedLang : (navigator.language || '').startsWith('ru') ? 'ru' : 'en',
     data: null, locale: null, history: null, historySurface: null, historyPeriod: null, historyAt: 0,
-    surface: null, period: 'm1', tab: 'items',
-    sort: { key: 'p', dir: -1 }, idleSort: { key: 'idle', dir: -1 }, search: '', deficitOnly: false,
+    ...loadView(), search: '',
+    recipes: null, groups: null, recipesVersion: null, // from recipes.json (mod 1.2.0+)
     favorites: new Set(JSON.parse(localStorage.getItem('fd-favorites') || '[]')),
     expanded: null, // "item:iron-plate" of the row with the open chart
     alertsOn: localStorage.getItem('fd-alerts') === '1',
@@ -519,8 +604,132 @@
     return `${(sec / 3600).toLocaleString(numLocale(), { maximumFractionDigits: 1 })} ${t('hours')}`;
   }
 
+  // Time on a chart: "30 с", "12,5 мин", "2 ч 24 мин"
+  function fmtAgo(sec) {
+    if (sec < 60) return `${Math.round(sec)} ${t('seconds')}`;
+    const minutes = sec / 60;
+    if (minutes < 60) return `${minutes.toLocaleString(numLocale(), { maximumFractionDigits: 1 })} ${t('minutes')}`;
+    return `${Math.floor(minutes / 60)} ${t('hours')} ${Math.round(minutes % 60)} ${t('minutes')}`;
+  }
+
   // Machine counts are averages over a minute: 3, 0.5, 12
   const fmtCount = (v) => (Number.isInteger(v) ? String(v) : v.toLocaleString(numLocale(), { maximumFractionDigits: 1 }));
+
+  // ---------- updating the page ----------
+  // patch() brings an element to the given HTML by changing only what differs. Elements stay in
+  // place between updates, so bars and numbers can move smoothly and a chart keeps its cursor.
+  // data-id: rows are matched by it, not by position. data-live: contents are left alone.
+  // data-v + data-f: a number and its format; when it changes, it counts up or down.
+  const NUMBER_FORMATS = {
+    n: fmt, w: fmtW, c: fmtCount,
+    b: (v) => (v > 0.05 ? '+' : '') + fmt(v),
+    pct: (v) => v.toFixed(1) + '%',
+  };
+  const number = (value, format) => {
+    const v = +value.toFixed(3);
+    return `data-v="${v}" data-f="${format}">${NUMBER_FORMATS[format](v)}`;
+  };
+  const NUMBER_MS = 600;
+  const JUMP = 0.2; // a change of more than 20% lights up for a moment
+  const JUMP_COLORS = { up: 'rgba(127, 207, 90, .35)', down: 'rgba(255, 106, 85, .35)', use: 'rgba(240, 166, 58, .3)' };
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const counting = new Map(); // element -> {from, to, start, shown}
+  let smooth = false;         // true while showing fresh data, false after switching tabs, periods...
+  let changed = [];           // numbers that changed during this update
+
+  function patch(el, html) {
+    if (el.patchedHtml === html) return;
+    el.patchedHtml = html;
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    patchChildren(el, template.content);
+  }
+
+  const idOf = (node) => (node.nodeType === 1 ? node.getAttribute('data-id') : null);
+
+  function patchChildren(from, to) {
+    let byId = null;
+    let current = from.firstChild;
+    for (const next of [...to.childNodes]) {
+      const id = idOf(next);
+      let match = null;
+      if (id) {
+        byId = byId || new Map([...from.children].filter(idOf).map((child) => [idOf(child), child]));
+        match = byId.get(id);
+      } else if (current && !idOf(current) && current.nodeName === next.nodeName) {
+        match = current;
+      }
+      if (!match) {
+        from.insertBefore(next, current);
+        continue;
+      }
+      if (match === current) current = current.nextSibling;
+      else from.insertBefore(match, current);
+      patchNode(match, next);
+    }
+    while (current) {
+      const following = current.nextSibling;
+      current.remove();
+      current = following;
+    }
+  }
+
+  function patchNode(from, to) {
+    if (from.nodeType !== 1) {
+      if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
+      return;
+    }
+    if (from.hasAttribute('data-live')) return;
+    const before = from.getAttribute('data-v');
+    const sameFormat = from.getAttribute('data-f') === to.getAttribute('data-f');
+    for (const { name, value } of [...to.attributes]) if (from.getAttribute(name) !== value) from.setAttribute(name, value);
+    for (const name of from.getAttributeNames()) if (!to.hasAttribute(name)) from.removeAttribute(name);
+
+    if (before === null || !to.hasAttribute('data-v')) return patchChildren(from, to);
+    if (smooth && sameFormat && before !== to.getAttribute('data-v')) {
+      changed.push({ el: from, before: Number(before), text: to.textContent });
+    } else if (before !== to.getAttribute('data-v') || !counting.has(from)) {
+      counting.delete(from);
+      if (from.textContent !== to.textContent) from.textContent = to.textContent;
+    }
+  }
+
+  // Numbers on the screen count to the new value, the rest just change
+  function animateChanged() {
+    const list = changed;
+    changed = [];
+    const places = list.map(({ el }) => el.getBoundingClientRect());
+    list.forEach(({ el, before, text }, i) => {
+      const value = Number(el.dataset.v);
+      const visible = places[i].bottom > 0 && places[i].top < window.innerHeight;
+      if (!visible) {
+        counting.delete(el);
+        el.textContent = text;
+        return;
+      }
+      if (el.textContent !== text) {
+        if (!counting.size) requestAnimationFrame(countStep);
+        counting.set(el, { from: counting.get(el)?.shown ?? before, to: value, start: null, shown: before });
+      }
+      const diff = value - before;
+      if (el.dataset.jump && Math.abs(diff) >= 1 && Math.abs(diff) > JUMP * Math.max(Math.abs(before), Math.abs(value))) {
+        const color = JUMP_COLORS[el.dataset.jump === 'use' ? 'use' : diff > 0 ? 'up' : 'down'];
+        el.animate([{ backgroundColor: color }, {}], { duration: 1600, easing: 'ease-out' });
+      }
+    });
+  }
+
+  function countStep(now) {
+    for (const [el, c] of counting) {
+      c.start = c.start ?? now;
+      const progress = Math.min(1, (now - c.start) / NUMBER_MS);
+      c.shown = progress < 1 ? c.from + (c.to - c.from) * (1 - (1 - progress) ** 3) : c.to;
+      const text = NUMBER_FORMATS[el.dataset.f](c.shown);
+      if (el.textContent !== text) el.textContent = text;
+      if (progress >= 1 || !el.isConnected) counting.delete(el);
+    }
+    if (counting.size) requestAnimationFrame(countStep);
+  }
 
   // ---------- names (from the game's locale files, English-ish fallback) ----------
   const LOOKUP_ORDER = {
@@ -623,15 +832,21 @@
       `<path d="${linePath(s.values, max, 1, w - 1, 3, h - 3)}" fill="none" stroke="${s.color}" stroke-width="1.6" stroke-linejoin="round" opacity="${s.opacity ?? 1}"/>`).join('')}</svg>`;
   }
 
-  function chart(series, { w = 800, h = 200, fmtValue = fmt } = {}) {
+  // Charts are drawn in real pixels, so the labels stay readable on a phone
+  const widths = { card: 0, table: 0 };
+  const charts = new Map(); // id -> what the cursor needs to know
+
+  function chart(id, series, { w, h, fmtValue = fmt }) {
+    charts.delete(id);
     const all = series.flatMap((s) => s.values).filter((v) => v != null);
     if (!all.length) return `<div class="sub" style="margin-top:12px">${t('noHistory')}</div>`;
     const max = Math.max(...all) * 1.1 || 1;
-    const left = 78, right = 10, top = 10, bottom = 26;
-    const grid = [1, 0.5, 0].map((f) => {
+    const labels = [1, 0.5, 0].map((f) => fmtValue(max * f));
+    const left = Math.max(...labels.map((l) => l.length)) * 7.5 + 14, right = 10, top = 10, bottom = 26;
+    const grid = [1, 0.5, 0].map((f, i) => {
       const y = top + (1 - f) * (h - top - bottom);
       return `<line class="grid" x1="${left}" x2="${w - right}" y1="${y}" y2="${y}"/>`
-        + `<text x="${left - 10}" y="${y + 4}" text-anchor="end">${fmtValue(max * f)}</text>`;
+        + `<text x="${left - 10}" y="${y + 4}" text-anchor="end">${labels[i]}</text>`;
     }).join('');
     const [start, middle] = t('ago')[state.historyPeriod || state.period];
     const xLabels = [[left, 'start', start], [(left + w - right) / 2, 'middle', middle], [w - right, 'end', t('now')]]
@@ -639,7 +854,69 @@
     const lines = series.map((s) => `<path d="${linePath(s.values, max, left, w - right, top, h - bottom)}" fill="none"
       stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" ${s.dash ? 'stroke-dasharray="6 5"' : ''}/>`).join('');
     const legend = series.map((s) => `<span><i style="background:${s.color}"></i>${s.label}</span>`).join('');
-    return `<svg class="chart" viewBox="0 0 ${w} ${h}">${grid}${xLabels}${lines}</svg><div class="legend">${legend}</div>`;
+    const { window: ticks, points } = state.history;
+    charts.set(id, { series, max, w, h, left, right, top, bottom, fmtValue, step: ticks / points / 60 });
+    return `<svg class="chart" data-chart="${escapeHtml(id)}" viewBox="0 0 ${w} ${h}">${grid}${xLabels}${lines}<g class="cursor" data-live></g></svg>`
+      + `<div class="legend">${legend}</div>`;
+  }
+
+  // The cursor: exact values of the point under the mouse or finger
+  let pointed = null; // {svg, x}
+
+  function hideCursor() {
+    if (!pointed) return;
+    pointed.svg.querySelector('.cursor')?.replaceChildren();
+    pointed = null;
+    $('tip').hidden = true;
+  }
+
+  function showCursor() {
+    if (!pointed) return;
+    const { svg, x } = pointed;
+    const c = svg.isConnected && charts.get(svg.dataset.chart);
+    if (!c) return hideCursor();
+    const box = svg.getBoundingClientRect();
+    const scale = box.width / c.w;
+    const last = c.series[0].values.length - 1;
+    const span = c.w - c.right - c.left;
+    const wanted = Math.round(((x - box.left) / scale - c.left) / span * last);
+    const nearest = [0, -1, 1, -2, 2].map((d) => Math.min(last, Math.max(0, wanted)) + d)
+      .find((i) => c.series.some((s) => s.values[i] != null));
+    if (nearest === undefined) {
+      svg.querySelector('.cursor').replaceChildren();
+      $('tip').hidden = true;
+      return;
+    }
+
+    const cx = c.left + nearest / last * span;
+    const shown = c.series.filter((s) => s.values[nearest] != null);
+    svg.querySelector('.cursor').innerHTML = `<line x1="${cx}" x2="${cx}" y1="${c.top}" y2="${c.h - c.bottom}"/>`
+      + shown.map((s) => `<circle cx="${cx}" cy="${c.h - c.bottom - s.values[nearest] / c.max * (c.h - c.top - c.bottom)}" r="5" fill="${s.color}"/>`).join('');
+
+    const tip = $('tip');
+    const ago = (last - nearest) * c.step;
+    tip.innerHTML = `<div class="sub">${ago ? t('agoTime', fmtAgo(ago)) : t('now')}</div>`
+      + shown.map((s) => `<div><i style="background:${s.color}"></i>${s.label}<b>${c.fmtValue(s.values[nearest])}</b></div>`).join('');
+    tip.hidden = false;
+    const at = box.left + cx * scale;
+    const room = document.documentElement.clientWidth - 8 - tip.offsetWidth;
+    let left = at + 16, y = box.top + c.top * scale;
+    if (left > room) left = at - 16 - tip.offsetWidth;
+    if (left < 8) { // a phone: no room beside the point, so above the chart or below it
+      left = Math.max(8, Math.min(room, at - tip.offsetWidth / 2));
+      y = box.top - tip.offsetHeight - 4;
+      if (y < 8) y = box.bottom + 4;
+    }
+    tip.style.left = `${left}px`;
+    tip.style.top = `${Math.max(8, y)}px`;
+  }
+
+  function pointAt(e) {
+    const svg = e.target.closest?.('svg.chart');
+    if (pointed && pointed.svg !== svg) hideCursor();
+    if (!svg) return;
+    pointed = { svg, x: e.clientX };
+    showCursor();
   }
 
   // History of the selected surface and period, or null while it's loading
@@ -676,10 +953,7 @@
     const power = currentSurface()?.power || {};
     const period = power[state.period];
     const el = $('power');
-    if (!period) {
-      el.innerHTML = `<h2>${t('power')}</h2><div class="sub">${t('noNetwork')}</div>`;
-      return;
-    }
+    if (!period) return patch(el, `<h2>${t('power')}</h2><div class="sub">${t('noNetwork')}</div>`);
 
     const capacity = (power.capacity || 0) + (power.solar || 0);
     const nowUse = power.now ? power.now[1] : period.c;
@@ -693,14 +967,14 @@
     const producers = Object.entries(period.producers || {}).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
 
     const hist = currentHistory()?.power;
-    const powerChart = hist ? chart([
+    const powerChart = hist ? chart('power', [
       { values: hist.use, color: 'var(--accent)', label: t('use') },
       { values: hist.cap, color: 'var(--muted)', label: t('capacity'), dash: true },
-    ], { w: 520, h: 170, fmtValue: fmtW }) : '';
+    ], { w: widths.card, h: 170, fmtValue: fmtW }) : '';
 
-    el.innerHTML = `
+    patch(el, `
       <h2>${t('power')}</h2>
-      <div class="big">${fmtW(period.c)}</div>
+      <div class="big" ${number(period.c, 'w')}</div>
       <div class="sub">${t('avgUse', fmtW(nowUse))}</div>
       ${load === null ? `<div class="sub" style="margin-top:10px">${t('noGenerators')}</div>` : `
         <div class="bar ${loadCls}"><div style="width:${Math.min(100, load * 100).toFixed(1)}%"></div></div>
@@ -710,19 +984,16 @@
       ${powerChart}
       <div class="list">
         ${top.map(([name, w]) => `
-          <div class="list-row">${icon(name, 'small')}<span>${escapeHtml(trName(name, 'entity'))}</span><span class="num">${fmtW(w)}</span>
+          <div class="list-row" data-id="${escapeHtml(name)}">${icon(name, 'small')}<span>${escapeHtml(trName(name, 'entity'))}</span><span class="num" ${number(w, 'w')}</span>
             <div class="mini"><div style="width:${(w / max * 100).toFixed(1)}%"></div></div></div>`).join('')}
       </div>
-      ${producers.length ? `<div class="sub" style="margin-top:12px">${t('producedBy')}: ${producers.map(([n, w]) => `${escapeHtml(trName(n, 'entity'))} ${fmtW(w)}`).join(' · ')}</div>` : ''}`;
+      ${producers.length ? `<div class="sub" style="margin-top:12px">${t('producedBy')}: ${producers.map(([n, w]) => `${escapeHtml(trName(n, 'entity'))} ${fmtW(w)}`).join(' · ')}</div>` : ''}`);
   }
 
   function renderResearch() {
     const r = state.data.research;
     const el = $('research');
-    if (!r) {
-      el.innerHTML = `<h2>${t('research')}</h2><div class="sub">${t('noResearch')}</div>`;
-      return;
-    }
+    if (!r) return patch(el, `<h2>${t('research')}</h2><div class="sub">${t('noResearch')}</div>`);
 
     // The server estimates the time left from how fast the progress grows
     const etaText = r.eta == null ? t('etaCalc') : r.eta < 0 ? t('etaStalled') : t('etaLeft', fmtDuration(r.eta));
@@ -745,7 +1016,7 @@
     }).join('');
     const queue = asArray(r.queue);
 
-    el.innerHTML = `
+    patch(el, `
       <h2>${t('research')}</h2>
       <div class="research-head">
         ${techIcon(r.name)}
@@ -755,12 +1026,12 @@
         </div>
       </div>
       <div class="bar"><div style="width:${(r.progress * 100).toFixed(1)}%"></div></div>
-      <div class="sub">${(r.progress * 100).toFixed(1)}%</div>
+      <div class="sub" ${number(r.progress * 100, 'pct')}</div>
       <div class="packs">${packs}</div>
       ${queue.length ? `<div class="queue"><span class="sub">${t('next')}</span>${queue.map((q) => {
         const title = techTitle(q.name, q.level) + (q.eta != null ? ' — ' + t('queueDone', fmtDuration(q.eta)) : '');
         return `<span class="queue-item" title="${escapeHtml(title)}">${techIcon(q.name)}${q.eta != null ? fmtShort(q.eta) : ''}</span>`;
-      }).join('')}</div>` : ''}`;
+      }).join('')}</div>` : ''}`);
   }
 
   function renderEnemy() {
@@ -769,8 +1040,7 @@
     const evo = asArray(e?.evolution);
     const losses = e?.losses?.[state.period] || 0;
     if (!e || (!evo.length && !e.pollutant && !e.attack)) {
-      el.innerHTML = `<h2>${t('enemy')}</h2><div class="sub">${t('noEnemy')}</div>`;
-      return;
+      return patch(el, `<h2>${t('enemy')}</h2><div class="sub">${t('noEnemy')}</div>`);
     }
 
     let head = '';
@@ -778,7 +1048,7 @@
       // The three sources don't add up to the total, so they are shown as shares of the growth
       const sum = (evo[1] + evo[2] + evo[3]) || 1;
       const share = (v) => Math.round(v / sum * 100);
-      head = `<div class="big">${(evo[0] * 100).toFixed(1)}%</div>
+      head = `<div class="big" ${number(evo[0] * 100, 'pct')}</div>
         <div class="sub">${t('evolution')}</div>
         <div class="sub" style="margin-top:6px">${t('evoParts', share(evo[1]), share(evo[2]), share(evo[3]))}</div>`;
     }
@@ -799,11 +1069,11 @@
       facts.push(`<div class="sub">${t('lastAttack', ago, attack.x, attack.y)} · ${escapeHtml(t('attackLost', attack.count, trName(attack.name, 'entity')))}</div>`);
     }
 
-    el.innerHTML = `<h2>${t('enemy')}</h2>${head}<div class="facts">${facts.join('')}</div>`;
+    patch(el, `<h2>${t('enemy')}</h2>${head}<div class="facts">${facts.join('')}</div>`);
   }
 
   function showEmpty(html) {
-    $('rows').innerHTML = '';
+    patch($('rows'), '');
     $('empty').innerHTML = html;
     $('empty').hidden = false;
   }
@@ -841,7 +1111,7 @@
   }
 
   const section = (title, list, colspan, rowHtml) =>
-    `<tr class="cat"><td colspan="${colspan}">${title}<span class="count">${list.length}</span></td></tr>` + list.map(rowHtml).join('');
+    `<tr class="cat" data-id="cat:${escapeHtml(title)}"><td colspan="${colspan}">${title}<span class="count">${list.length}</span></td></tr>` + list.map(rowHtml).join('');
 
   function renderTable() {
     $('deficit-label').textContent = t(state.tab === 'idle' ? 'onlyIdle' : 'deficit');
@@ -851,7 +1121,7 @@
     const surface = currentSurface();
     if (!surface) return showEmpty(t('noProduction'));
 
-    const groups = state.data.groups || {};
+    const groups = state.data.groups || state.groups || {}; // up to mod 1.1.0 they were in the stats
     const isFluids = state.tab === 'fluids';
     const kind = isFluids ? 'fluid' : 'item';
     const machineOnly = state.tab === 'machine';
@@ -884,7 +1154,7 @@
       const hist = itemHistory(histKind, r.name);
       const open = state.expanded === r.key;
       let html = `
-      <tr data-key="${escapeHtml(r.key)}" class="${i % 2 ? 'alt' : ''} ${open ? 'open' : ''}">
+      <tr data-id="${escapeHtml(r.key)}" data-key="${escapeHtml(r.key)}" class="${i % 2 ? 'alt' : ''} ${open ? 'open' : ''}">
         <td><div class="name">
           <button class="star ${r.fav ? 'on' : ''}" data-fav="${escapeHtml(r.key)}" title="${r.fav ? t('favRemove') : t('favAdd')}">${r.fav ? '★' : '☆'}</button>
           ${icon(r.name)}${escapeHtml(r.title)}</div></td>
@@ -892,15 +1162,15 @@
           { values: hist[0], color: 'var(--good)' },
           { values: hist[1], color: 'var(--bad)', opacity: 0.75 },
         ]) : ''}</td>
-        <td>${fmt(r.p)}</td>
-        <td>${fmt(r.c)}</td>
-        <td class="${r.b > 0.05 ? 'pos' : r.b < -0.05 ? 'neg' : ''}">${r.b > 0.05 ? '+' : ''}${fmt(r.b)}</td>
+        <td data-jump="made" ${number(r.p, 'n')}</td>
+        <td data-jump="use" ${number(r.c, 'n')}</td>
+        <td class="${r.b > 0.05 ? 'pos' : r.b < -0.05 ? 'neg' : ''}" ${number(r.b, 'b')}</td>
       </tr>`;
       if (open) {
-        html += `<tr class="detail"><td colspan="5">${chart(hist ? [
+        html += `<tr class="detail" data-id="detail:${escapeHtml(r.key)}"><td colspan="5">${chart(r.key, hist ? [
           { values: hist[0], color: 'var(--good)', label: `${t('produced')} ${t('perMinute')}` },
           { values: hist[1], color: 'var(--bad)', label: `${t('consumed')} ${t('perMinute')}` },
-        ] : [], { w: 1100, h: 190 })}</td></tr>`;
+        ] : [], { w: widths.table, h: 190 })}${whyHtml(r.key)}</td></tr>`;
       }
       return html;
     };
@@ -919,7 +1189,168 @@
       html += CATEGORIES.filter((key) => byCategory.get(key).length)
         .map((key) => section(t('categories')[key], byCategory.get(key), 5, rowHtml)).join('');
     }
-    $('rows').innerHTML = html;
+    patch($('rows'), html);
+  }
+
+  // ---------- why an item runs short ----------
+  // Always about the last minute: what the machines making the item were doing, what the waiting
+  // ones lack and how much all of them could make. A missing ingredient leads to the next step,
+  // down to the root cause.
+  const BUSY = 0.85;       // if more machines than this are working, only new ones help
+  const MAX_STEPS = 8;
+  const VENTS = { 'sulfuric-acid-geyser': 'sulfuric-acid', 'fluorine-vent': 'fluorine' }; // others are named after the product
+
+  const splitKey = (key) => [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+  const partKey = ([name, , fluid]) => (fluid ? 'fluid:' : 'item:') + name;
+  const amountIn = (side, key) => asArray(side).reduce((sum, part) => sum + (partKey(part) === key ? part[1] : 0), 0);
+  const sumOf = (list, field) => list.reduce((sum, m) => sum + (m[field] || 0), 0);
+
+  const lastMinute = (key) => {
+    const [kind, name] = splitKey(key);
+    return currentSurface()[kind + 's']?.[name]?.m1 || [0, 0];
+  };
+
+  // Machines that wait because they lack this item
+  function waitersOf(key) {
+    const name = splitKey(key)[1];
+    return Object.entries(currentSurface().machines).map(([id, m]) => ({ m, id: splitKey(id)[1], recipe: id.startsWith('recipe:') && state.recipes[splitKey(id)[1]] }))
+      .filter(({ m, recipe }) => recipe && m.i > 0 && asArray(m.m).includes(name) && amountIn(recipe.i, key) > amountIn(recipe.p, key));
+  }
+
+  // How much is needed per minute: the consumption, plus what the waiting machines lack to cover the
+  // shortage of their own product. A machine that only fills a chest adds nothing. If somebody lacks
+  // the item, everything made now is already taken, so the shortage comes on top of it.
+  function needOf(key, known) {
+    if (known.has(key)) return known.get(key);
+    const [made, used] = lastMinute(key);
+    const waiters = waitersOf(key);
+    let need = waiters.length ? Math.max(made, used) : used;
+    known.set(key, need); // recipes can go in a circle
+    for (const { m, recipe } of waiters) {
+      const speed = m.s || 0, withBonus = m.q ?? speed;
+      const lack = asArray(recipe.p).filter((part) => part[1] > 0)
+        .map((part) => (needOf(partKey(part), known) - lastMinute(partKey(part))[0]) / part[1]);
+      const crafts = Math.max(0, Math.min(m.i / m.n * withBonus * 60 / recipe.t, Math.max(0, ...lack)));
+      if (crafts) need += crafts * speed / withBonus * amountIn(recipe.i, key);
+    }
+    known.set(key, need);
+    return need;
+  }
+
+  // {key, cause, n, w, made, need, full, add, missing, recipe}; full = per minute if no machine were idle
+  function diagnose(key, lacking, known) {
+    const [kind, name] = splitKey(key);
+    const surface = currentSurface();
+    const [made] = lastMinute(key);
+    const makers = [];
+    for (const [machineKey, m] of Object.entries(surface.machines)) {
+      const [type, id] = splitKey(machineKey);
+      const recipe = type === 'recipe' ? state.recipes[id] : null;
+      if (type === 'resource' && (VENTS[id] || id) === name) {
+        makers.push({ ...m, drill: true });
+      } else if (recipe) {
+        const output = amountIn(recipe.p, key);
+        if (output > amountIn(recipe.i, key)) makers.push({ ...m, recipe: id, full: (m.q ?? m.s ?? 0) * 60 / recipe.t * output });
+      }
+    }
+    // Drills: from what the working ones really bring
+    const drills = makers.filter((m) => m.drill);
+    const drilling = sumOf(drills, 'w');
+    const crafted = makers.reduce((sum, m) => sum + (m.drill ? 0 : m.full * m.w / m.n), 0);
+    for (const m of drills) m.full = drilling ? Math.max(0, made - crafted) / drilling * m.n : 0;
+
+    const n = sumOf(makers, 'n'), w = sumOf(makers, 'w'), full = sumOf(makers, 'full');
+    const need = needOf(key, known);
+    const short = lacking || need - made > Math.max(0.2, need * 0.02);
+    const main = [...makers].sort((a, b) => b.full - a.full)[0];
+    const step = { key, n, w, made, need, full, short, recipe: main ? main.recipe : recipeFor(key) };
+    if (!makers.length) {
+      const everMade = Object.values(surface[kind + 's']?.[name] || {}).some((v) => v[0] > 0);
+      return { ...step, cause: everMade ? 'untracked' : 'nobody' };
+    }
+
+    const idle = { i: sumOf(makers, 'i'), o: sumOf(makers, 'o'), p: sumOf(makers, 'p'), x: sumOf(makers, 'x') };
+    const reason = Object.keys(idle).sort((a, b) => idle[b] - idle[a])[0];
+    const more = (rate) => (full ? Math.max(0, Math.ceil((need - rate) / (full / n))) : 0);
+    const blocked = reason !== 'o' && idle[reason] / n >= 0.5; // makes less than it could, even if that is enough now
+    if (!short && !blocked) return { ...step, cause: 'enough' };
+    if (w / n >= BUSY) return need > made ? { ...step, cause: 'few', add: Math.max(1, more(full * w / n)) } : { ...step, cause: 'limit' };
+    if (reason === 'o') {
+      const waiters = waitersOf(key).map((waiter) => waiter.id);
+      return waiters.length ? { ...step, cause: 'delivery', waiters } : { ...step, cause: 'enough' };
+    }
+    if (reason === 'p') return { ...step, cause: 'power', idle: idle.p };
+    if (reason === 'x') return { ...step, cause: 'other', idle: idle.x };
+    const waiting = [...makers].sort((a, b) => b.i - a.i)[0];
+    const missing = asArray(waiting.m).map((part) => asArray(state.recipes[waiting.recipe].i).find(([id]) => id === part))
+      .filter(Boolean).map(partKey);
+    return { ...step, recipe: waiting.recipe, cause: missing.length ? 'missing' : 'waiting', idle: idle.i, missing, add: more(full) };
+  }
+
+  // A recipe for an item nobody makes: its own one, otherwise any that gives it
+  function recipeFor(key) {
+    const gives = (id) => state.recipes[id] && amountIn(state.recipes[id].p, key) > amountIn(state.recipes[id].i, key);
+    const name = splitKey(key)[1];
+    return gives(name) ? name : Object.keys(state.recipes).find(gives);
+  }
+
+  // Name (and icon) of an item, a link if the table has a row for it
+  function itemLink(key, label, current) {
+    const [kind, name] = splitKey(key);
+    const title = escapeHtml(trName(name, kind));
+    const v = rate(currentSurface()?.[kind + 's']?.[name]);
+    const linked = key !== current && v && (v[0] > 0 || v[1] > 0);
+    const tag = linked ? 'button' : 'span';
+    return `<${tag} class="go" title="${title}"${linked ? ` data-go="${escapeHtml(key)}"` : ''}>${label(name, title)}</${tag}>`;
+  }
+
+  function recipeHtml(id, current) {
+    const recipe = state.recipes[id];
+    if (!recipe) return '';
+    const side = (parts) => asArray(parts).map((part) =>
+      itemLink(partKey(part), (name) => `${icon(name, 'small')}${+part[1].toFixed(3)}`, current)).join('<span class="sub">+</span>');
+    const seconds = recipe.t.toLocaleString(numLocale(), { maximumFractionDigits: 2 });
+    return `<div class="recipe">${side(recipe.i)}<span class="sub">→</span>${side(recipe.p)}<span class="sub">${t('takes', seconds)}</span></div>`;
+  }
+
+  function stepText(step, current) {
+    const text = t('causes')[step.cause];
+    switch (step.cause) {
+      case 'missing': return text(step.missing.map((key) => itemLink(key, (name, title) => title, current)).join(', '))
+        + (step.add ? ' ' + t('alsoAdd', step.add) : '');
+      case 'few': return text(fmt(step.made), fmt(step.need), step.add);
+      case 'limit': return text(fmt(step.made));
+      case 'delivery': return text(step.waiters.slice(0, 3).map((id) => escapeHtml(trName(id, 'recipe'))).join(', ') + (step.waiters.length > 3 ? '…' : ''));
+      case 'power': case 'other': case 'waiting': return text(fmtCount(step.idle));
+      case 'enough': return (step.full ? text(fmt(Math.max(step.full, step.made)), step.need > 0.05 ? fmt(step.need) : '') : t('causes').enoughIdle)
+        + (step.short ? ' ' + t('fromStock') : '');
+      default: return text;
+    }
+  }
+
+  function whyHtml(key) {
+    const hint = (text) => `<div class="why sub">${text}</div>`;
+    if (key === 'item:science') return ''; // the game counts research as an item
+    if (!state.recipes) return hint(t('needMod12'));
+    if (state.data.machines === false) return `<div class="why">${recipeHtml(recipeFor(key), key)}</div>${hint(t('idleOff'))}`;
+    if (!currentSurface().machines) return hint(t('idleWait'));
+
+    const steps = [];
+    const known = new Map(); // needs already counted
+    let next = key;
+    while (next && steps.length < MAX_STEPS && !steps.some((step) => step.key === next)) {
+      steps.push(diagnose(next, steps.length > 0, known));
+      next = steps.at(-1).missing?.[0];
+    }
+    return `<div class="why">
+      <h3>${t(steps[0].short ? 'why' : 'production')} <span class="sub">${t('lastMinute')}</span></h3>
+      ${recipeHtml(steps[0].recipe, key)}
+      ${steps.map((step, i) => `<div class="step ${step.cause === 'enough' ? 'fine' : i === steps.length - 1 ? 'root' : ''}">
+        <div class="step-head">${itemLink(step.key, (name, title) => icon(name, 'small') + title, key)}
+          ${step.n ? `<span class="sub">${t('working', fmtCount(step.w), fmtCount(step.n))}</span>` : ''}</div>
+        <div>${stepText(step, key)}</div>
+      </div>`).join('')}
+    </div>`;
   }
 
   // Idle machines: grouped by recipe / mined resource / machine, worst first
@@ -954,17 +1385,17 @@
     const rowHtml = (r, i) => {
       const share = r.n ? r.w / r.n : 0;
       const shareCls = share >= 0.85 ? 'pos' : share >= 0.5 ? 'warn' : 'neg';
-      return `<tr class="${i % 2 ? 'alt' : ''}">
+      return `<tr data-id="idle:${escapeHtml(r.key)}" class="${i % 2 ? 'alt' : ''}">
         <td><div class="name">${icon(r.name)}${escapeHtml(r.title)}</div></td>
         <td class="col-n">${fmtCount(r.n)}</td>
         <td class="${shareCls}">${fmtCount(r.w)}<span class="total"> / ${fmtCount(r.n)}</span><span class="share">${Math.round(share * 100)}%</span></td>
         ${cell(r.i, 'warn')}${cell(r.o, 'warn')}${cell(r.p, 'neg')}${cell(r.x, 'col-x')}
       </tr>`;
     };
-    $('rows').innerHTML = IDLE_KINDS.map((kind) => {
+    patch($('rows'), IDLE_KINDS.map((kind) => {
       const list = rows.filter((r) => r.kind === kind);
       return list.length ? section(t('idleSections')[kind], list, 7, rowHtml) : '';
-    }).join('');
+    }).join(''));
   }
 
   // ---------- alerts ----------
@@ -1062,9 +1493,9 @@
     const visible = state.alerts.filter((a) => !state.dismissed.has(a.id));
     const box = $('alerts');
     box.hidden = !visible.length;
-    box.innerHTML = visible.map((a) => `<div class="alert-row" data-alert="${escapeHtml(a.id)}">
+    patch(box, visible.map((a) => `<div class="alert-row" data-id="${escapeHtml(a.id)}" data-alert="${escapeHtml(a.id)}">
       ${a.icon ? icon(a.icon, 'small') : ''}<span>${escapeHtml(a.text)}</span>
-      <button class="dismiss" data-dismiss="${escapeHtml(a.id)}" title="${t('dismiss')}">×</button></div>`).join('');
+      <button class="dismiss" data-dismiss="${escapeHtml(a.id)}" title="${t('dismiss')}">×</button></div>`).join(''));
   }
 
   function renderBell() {
@@ -1074,14 +1505,35 @@
     btn.title = state.alertsOn ? t(blocked ? 'alertsOnNoNotify' : 'alertsOn') : t('alertsOff');
   }
 
-  function render() {
-    if (!state.data) return;
+  // fresh: new data for the same view, so numbers may count up or down
+  function render(fresh = false) {
+    if (!state.data || document.hidden) return; // a hidden tab is drawn when it's opened
+    smooth = fresh && !calm.matches;
+    if (!widths.card) measure();
     renderSurfaces();
     renderPower();
     renderResearch();
     renderEnemy();
     renderTable();
     renderAlerts();
+    animateChanged();
+    showCursor();
+  }
+
+  function viewChanged() {
+    saveView();
+    render();
+  }
+
+  // Room for the charts inside a card and inside a table row
+  function measure() {
+    const inner = (el, extra) => Math.max(200, Math.round(el.clientWidth - extra));
+    const style = getComputedStyle($('power'));
+    const card = inner($('power'), parseFloat(style.paddingLeft) + parseFloat(style.paddingRight));
+    const table = inner(document.querySelector('.list-area'), 36);
+    if (card === widths.card && table === widths.table) return false;
+    Object.assign(widths, { card, table });
+    return true;
   }
 
   // ---------- data loading ----------
@@ -1092,6 +1544,18 @@
     } catch { state.locale = null; }
     if (state.data) updateAlerts();
     render();
+  }
+
+  // Recipes and item groups change rarely, so they have their own file and version
+  async function loadRecipes(version) {
+    try {
+      const res = await fetch('/api/recipes');
+      if (!res.ok) return;
+      const body = await res.json();
+      state.recipes = body.recipes;
+      state.groups = body.groups;
+      state.recipesVersion = version;
+    } catch {} // half-written file: the next update tries again
   }
 
   async function loadHistory() {
@@ -1110,21 +1574,29 @@
 
   async function poll() {
     try {
-      const res = await fetch('/api/stats');
+      const known = state.data?.version;
+      const res = await fetch('/api/stats' + (known ? '?v=' + encodeURIComponent(known) : ''));
       const body = await res.json();
       if (res.status === 404 && body.error === 'no-file') {
         setStatus(t('noData'), 'stale');
         if (!state.data) showEmpty(t('noFile', escapeHtml(body.path)));
       } else if (res.ok) {
-        state.data = body;
+        const fresh = !body.same; // otherwise only the times are sent
+        if (fresh) {
+          if (body.recipes && body.recipes !== state.recipesVersion) await loadRecipes(body.recipes);
+          state.data = body;
+        }
+        const { tick, interval } = state.data;
         const age = body.now - body.modified;
-        const minutes = Math.floor(body.tick / 3600);
+        const minutes = Math.floor(tick / 3600);
         const gameTime = t('gameTime', Math.floor(minutes / 60), minutes % 60);
-        if (age > Math.max(STALE_MS, (body.interval || 5) * 3000)) setStatus(t('paused', gameTime), 'stale');
+        if (age > Math.max(STALE_MS, (interval || 5) * 3000)) setStatus(t('paused', gameTime), 'stale');
         else setStatus(t('updated', Math.round(age / 1000), gameTime), 'ok');
-        updateAlerts();
-        render();
-        if (Date.now() - state.historyAt > HISTORY_MS || state.historySurface !== state.surface) loadHistory();
+        if (fresh) {
+          updateAlerts();
+          render(true);
+        }
+        if (!currentHistory() || (fresh && Date.now() - state.historyAt > HISTORY_MS)) loadHistory();
       }
       // 503 (file is being written): keep old data, try again next time
     } catch {
@@ -1142,15 +1614,15 @@
     document.querySelectorAll(`#${containerId} button`).forEach((btn) => btn.addEventListener('click', () => {
       selectButton(containerId, attr, btn.dataset[attr]);
       onPick(btn.dataset[attr]);
-      render();
+      viewChanged();
     }));
   }
 
   segmented('periods', 'period', (v) => { state.period = v; loadHistory(); });
   segmented('tabs', 'tab', (v) => { state.tab = v; state.expanded = null; });
-  $('surface').addEventListener('change', (e) => { state.surface = e.target.value; state.expanded = null; render(); loadHistory(); });
+  $('surface').addEventListener('change', (e) => { state.surface = e.target.value; state.expanded = null; viewChanged(); loadHistory(); });
   $('search').addEventListener('input', (e) => { state.search = e.target.value; render(); });
-  $('deficit').addEventListener('change', (e) => { state.deficitOnly = e.target.checked; render(); });
+  $('deficit').addEventListener('change', (e) => { state.deficitOnly = e.target.checked; viewChanged(); });
   $('lang').addEventListener('change', (e) => {
     state.lang = e.target.value;
     localStorage.setItem('fd-lang', state.lang);
@@ -1165,11 +1637,29 @@
     const key = th.dataset.key;
     if (state[which].key === key) state[which].dir *= -1;
     else state[which] = { key, dir: key === 'name' ? 1 : -1 };
-    render();
+    viewChanged();
   });
 
-  // Star toggles a favorite, a click anywhere else on the row opens its chart
+  // Opens an item's row, clearing whatever hides it
+  function openItem(key) {
+    state.tab = key.startsWith('fluid:') ? 'fluids' : 'items';
+    selectButton('tabs', 'tab', state.tab);
+    state.expanded = key;
+    state.search = $('search').value = '';
+    const row = () => document.querySelector(`tr[data-key="${CSS.escape(key)}"]`);
+    render();
+    if (!row() && state.deficitOnly) {
+      state.deficitOnly = $('deficit').checked = false;
+      render();
+    }
+    saveView();
+    row()?.scrollIntoView({ block: 'center' });
+  }
+
+  // Star toggles a favorite, a link leads to another item, a click anywhere else on the row opens its chart
   $('rows').addEventListener('click', (e) => {
+    const link = e.target.closest('[data-go]');
+    if (link) return openItem(link.dataset.go);
     const star = e.target.closest('.star');
     if (star) {
       const key = star.dataset.fav;
@@ -1198,15 +1688,9 @@
     const alert = row && state.alerts.find((a) => a.id === row.dataset.alert);
     if (!alert) return;
     if (alert.surface) state.surface = alert.surface;
-    if (alert.key) {
-      state.tab = alert.key.startsWith('fluid:') ? 'fluids' : 'items';
-      selectButton('tabs', 'tab', state.tab);
-      state.expanded = alert.key;
-    }
-    render();
+    if (alert.key) openItem(alert.key);
+    else viewChanged();
     loadHistory();
-    const target = alert.key && document.querySelector(`tr[data-key="${CSS.escape(alert.key)}"]`);
-    if (target) target.scrollIntoView({ block: 'center' });
   });
 
   $('bell-btn').addEventListener('click', async () => {
@@ -1246,6 +1730,18 @@
   new ResizeObserver(() => {
     document.documentElement.style.setProperty('--head-h', `${header.getBoundingClientRect().height}px`);
   }).observe(header);
+
+  new ResizeObserver(() => { if (measure()) render(); }).observe(document.querySelector('main'));
+
+  for (const type of ['pointermove', 'pointerdown']) document.addEventListener(type, pointAt);
+  for (const type of ['pointercancel', 'scroll']) document.addEventListener(type, hideCursor, { capture: true, passive: true });
+  // A lifted finger "leaves" too, but then the values stay until a tap elsewhere
+  document.documentElement.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hideCursor(); });
+  document.addEventListener('visibilitychange', () => render());
+
+  selectButton('tabs', 'tab', state.tab);
+  selectButton('periods', 'period', state.period);
+  $('deficit').checked = state.deficitOnly;
 
   applyStaticTexts();
   loadLocale();

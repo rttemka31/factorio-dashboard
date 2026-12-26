@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.2.0
+Date: 2026-12-23
+  Features:
+    - Missing ingredients: a few waiting machines of every recipe are looked into, so the dashboard can tell what exactly they are waiting for.
+    - Crafting speed of the machines (with modules, beacons and productivity) and the recipes you can use now, so the dashboard can tell how many machines to add.
+  Optimizations:
+    - Building the statistics and writing them to the disk now happen on different ticks, so the longest pause is about half as long.
+    - Recipes and item groups are written to a separate file, only when they change.
+---------------------------------------------------------------------------------------------------
 Version: 1.1.0
 Date: 2026-12-06
   Features:

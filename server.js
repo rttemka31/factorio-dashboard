@@ -5,12 +5,14 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const zlib = require('zlib');
 
 const PORT = Number(process.env.PORT) || 3000;
 // 0.0.0.0 = reachable from other devices in the local network (phone); set HOST=127.0.0.1 to disable
 const HOST = process.env.HOST || '0.0.0.0';
 const USER_DIR = process.env.FACTORIO_USER_DIR || path.join(process.env.APPDATA || '', 'Factorio');
 const STATS_FILE = path.join(USER_DIR, 'script-output', 'dashboard', 'stats.json');
+const RECIPES_FILE = path.join(path.dirname(STATS_FILE), 'recipes.json');
 const HISTORY_FILE = path.join(path.dirname(STATS_FILE), 'history.json');
 const DATA_DIR = process.env.FACTORIO_DATA_DIR || detectDataDir();
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -95,23 +97,6 @@ function loadLocale(lang) {
   }
   localeCache.set(lang, result);
   return result;
-}
-
-// ---------- stats file ----------
-
-// Calls back with (error code | null, data, mtime)
-function readStats(callback) {
-  fs.stat(STATS_FILE, (err, stat) => {
-    if (err) return callback('no-file');
-    fs.readFile(STATS_FILE, 'utf8', (err, text) => {
-      if (err) return callback('read-failed');
-      try {
-        callback(null, JSON.parse(text.replace(/^\uFEFF/, '')), stat.mtimeMs);
-      } catch {
-        callback('partial-file'); // the game may be in the middle of writing the file
-      }
-    });
-  });
 }
 
 // ---------- history for charts ----------
@@ -315,26 +300,58 @@ function longDeficits(tick) {
   return out;
 }
 
-// ---------- sampling ----------
+// ---------- stats file ----------
+// The file is read and parsed once per change, however many pages are open. Every new version
+// is also added to the history and to the trackers above.
 
 let lastTick = null;
 
-function sample() {
-  readStats((err, data) => {
-    if (err || typeof data.tick !== 'number') return;
-    if (data.tick === lastTick) return; // game paused or closed
-    if (lastTick != null && data.tick < lastTick) { // another save was loaded
-      deficitSince.clear();
-      researchSamples.length = 0;
-      hadResearch = false;
-      researchIdleSince = null;
-    }
-    lastTick = data.tick;
-    addToHistory(data);
-    trackResearch(data.research, data.tick);
-    trackDeficits(data);
-  });
+function sample(data) {
+  if (typeof data.tick !== 'number' || data.tick === lastTick) return;
+  if (lastTick != null && data.tick < lastTick) { // another save was loaded
+    deficitSince.clear();
+    researchSamples.length = 0;
+    hadResearch = false;
+    researchIdleSince = null;
+  }
+  lastTick = data.tick;
+  addToHistory(data);
+  trackResearch(data.research, data.tick);
+  trackDeficits(data);
 }
+
+const statFile = (file) => fs.promises.stat(file).catch(() => null);
+const versionOf = (stat) => (stat ? `${stat.mtimeMs}-${stat.size}` : null);
+
+let current = null;    // {version, modified, body: JSON for the page}
+let refreshing = null; // promise of the read in progress
+
+async function readStats() {
+  const stat = await statFile(STATS_FILE);
+  if (!stat) {
+    current = null;
+    throw new Error('no-file');
+  }
+  const version = versionOf(stat);
+  if (current && current.version === version) return current;
+  let data;
+  try {
+    data = JSON.parse((await fs.promises.readFile(STATS_FILE, 'utf8')).replace(/^\uFEFF/, ''));
+  } catch {
+    if (current) return current; // the game may be in the middle of writing the file
+    throw new Error('partial-file');
+  }
+  sample(data);
+  addResearchEta(data.research);
+  data.deficits = longDeficits(data.tick);
+  data.researchIdleSince = researchIdleSince;
+  data.version = version;
+  data.recipes = versionOf(await statFile(RECIPES_FILE)); // the page loads recipes when this changes
+  current = { version, modified: stat.mtimeMs, body: JSON.stringify(data) };
+  return current;
+}
+
+const refresh = () => refreshing || (refreshing = readStats().finally(() => { refreshing = null; }));
 
 // ---------- local network addresses (for opening the page on a phone) ----------
 
@@ -354,23 +371,37 @@ function lanUrls() {
 
 // ---------- http ----------
 
+const GZIP_FROM = 1024; // bytes; smaller answers aren't worth it
+
 function send(res, status, type, body) {
-  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+  const headers = { 'Content-Type': type, 'Cache-Control': 'no-store' };
+  if (res.gzip && body.length >= GZIP_FROM) {
+    body = zlib.gzipSync(body);
+    headers['Content-Encoding'] = 'gzip';
+  }
+  res.writeHead(status, headers);
   res.end(body);
 }
 
 const sendJson = (res, status, data) => send(res, status, 'application/json', JSON.stringify(data));
 
-function handleStats(res) {
-  readStats((err, data, mtime) => {
-    if (err === 'no-file') return sendJson(res, 404, { error: 'no-file', path: STATS_FILE });
-    if (err) return sendJson(res, err === 'partial-file' ? 503 : 500, { error: err });
-    data.modified = mtime;
-    data.now = Date.now();
-    addResearchEta(data.research);
-    data.deficits = longDeficits(data.tick);
-    data.researchIdleSince = researchIdleSince;
-    sendJson(res, 200, data);
+// "known" is the version the page already has: then only the times are sent
+async function handleStats(res, known) {
+  let stats;
+  try {
+    stats = await refresh();
+  } catch (err) {
+    return sendJson(res, err.message === 'no-file' ? 404 : 503, { error: err.message, path: STATS_FILE });
+  }
+  const times = `"now":${Date.now()},"modified":${stats.modified}`;
+  if (known === stats.version) return send(res, 200, 'application/json', `{"same":true,${times}}`);
+  send(res, 200, 'application/json', `{${times},${stats.body.slice(1)}`);
+}
+
+function handleRecipes(res) {
+  fs.readFile(RECIPES_FILE, (err, body) => {
+    if (err) return sendJson(res, 404, { error: 'no-file' });
+    send(res, 200, 'application/json', body);
   });
 }
 
@@ -406,7 +437,9 @@ function sendStatic(res, p) {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
-  if (p === '/api/stats') return handleStats(res);
+  res.gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+  if (p === '/api/stats') return handleStats(res, url.searchParams.get('v'));
+  if (p === '/api/recipes') return handleRecipes(res);
   if (p === '/api/history') {
     return sendJson(res, 200, buildHistory(url.searchParams.get('surface') || 'nauvis', url.searchParams.get('period')));
   }
@@ -450,7 +483,9 @@ server.listen(PORT, HOST, () => {
   for (const url of HOST === '0.0.0.0' ? lanUrls() : []) console.log(`From phone (same Wi-Fi): ${url}`);
   console.log(`Stats file: ${STATS_FILE}`);
   console.log(`Icons from: ${DATA_DIR || '(not found, icons disabled)'}`);
-  sample();
-  setInterval(sample, 5000);
+  // The history grows even when no page is open
+  const tick = () => refresh().catch(() => {});
+  tick();
+  setInterval(tick, 5000);
   setInterval(() => saveHistory(false), HISTORY_SAVE_MS);
 });

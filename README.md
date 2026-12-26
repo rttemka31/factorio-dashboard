@@ -10,7 +10,8 @@ A live dashboard for Factorio 2.0 (Space Age too) that you keep open on a second
 | 🗂️ **Categories** | Items are grouped like the in-game crafting tabs: resources, materials, intermediates, science, other planets, logistics, production, space, combat |
 | ⚙️ **Machine only** | A separate tab with items that can't be crafted by hand: plates, plastic, engines and so on |
 | 🏭 **Idle machines** | How many assemblers, furnaces, drills and labs of every recipe are working, and how many are waiting for ingredients, have a full output or no power — the bottlenecks at a glance |
-| 📈 **Charts** | A sparkline in every row, a big chart with a scale when you click a row. The period buttons switch charts between the last 30 minutes, 3 hours and 12 hours; the history survives a server restart |
+| 🔎 **Why it runs short** | Click an item to see its recipe, how many machines are working, what the idle ones wait for and what to do about it. A missing ingredient is followed down to the root cause (science pack → gear wheel → iron plate → iron ore), and if there are simply too few machines, you see roughly how many to add |
+| 📈 **Charts** | A sparkline in every row, a big chart with a scale when you click a row, exact values under the mouse or finger. The period buttons switch charts between the last 30 minutes, 3 hours and 12 hours; the history survives a server restart |
 | ★ **Favorites** | Star the items you watch, and they stay at the top of the list |
 | ⚡ **Electricity** | Consumption now and on average, generator load with a "not enough power" warning, accumulator charge, a chart, top consumers and what produces the power |
 | 🔬 **Research** | Current technology, progress, time left, science packs used / required with production rates, the research queue with an estimate for every technology |
@@ -19,6 +20,7 @@ A live dashboard for Factorio 2.0 (Space Age too) that you keep open on a second
 | 🌍 **Planets** | Switch between Nauvis, Vulcanus, Fulgora, Gleba, Aquilo and space platforms |
 | 🌐 **Languages** | English and Russian interface; item, building and technology names come from the game's own translations |
 | 📱 **Phone** | Opens on any phone in the same Wi-Fi network, the layout adapts to small screens |
+| 🧠 **Remembers the view** | The tab, period, planet, sorting and the deficit filter stay the same after a page reload |
 | 🛠️ **Mod settings** | Update interval and idle machine checks can be changed in game, without restarting |
 
 ## 📸 Screenshots
@@ -105,6 +107,7 @@ The server is configured with environment variables, all of them optional:
 - Statistics are collected for the `player` force only.
 - Charts are filled by the server while it runs: if the server was off, that time is a gap. The history is kept for 12 hours of game time in `script-output/dashboard/history.json`; another map starts a new one.
 - Idle machines are snapshots taken every 10 seconds and averaged over a minute, so a machine that waits a moment for an inserter can show up as "waiting for ingredients" now and then.
+- "Why it runs short" is an estimate from the last minute. Only a few waiting machines of every recipe are looked into, and drills are judged by what they really bring. Items made by hand, by pumps or by boilers can't be explained.
 - Generator load is counted against the maximum output of all generators: a steam engine without steam still counts, solar panels count at their daytime peak.
 - Buildings (poles, generators, machines) are searched for once a minute, so a new one shows up with a delay.
 - Writing the statistics file takes the game a few milliseconds each time, mostly the disk itself. On a huge base raise the update interval in the mod settings.
@@ -116,7 +119,7 @@ The server is configured with environment variables, all of them optional:
 Factorio + mod  ──every 5 s──▶  script-output/dashboard/stats.json  ◀──  server.js  ──▶  browser / phone
 ```
 
-The mod uses the game's own production, power and pollution statistics (the same numbers as in the game windows), checks machine statuses in small batches and writes everything to a file. Work is spread over ticks, so the game doesn't stutter: one surface per tick, buildings are searched for only around the base. The server reads the file, keeps the chart history, estimates the research time and tracks deficits for the alerts, and serves icons and names straight from the game's `data` folder.
+The mod uses the game's own production, power and pollution statistics (the same numbers as in the game windows), checks machine statuses in small batches and writes everything to a file. Work is spread over ticks, so the game doesn't stutter: one surface per tick, buildings are searched for only around the base. Recipes and item groups rarely change, so they go to a separate `recipes.json`. The server reads a file only when it has changed, keeps the chart history, estimates the research time and tracks deficits for the alerts, and serves icons and names straight from the game's `data` folder. The page asks for news every 2 seconds, but gets the numbers (compressed) only when there are new ones, and changes only what differs.
 
 ## Structure
 
@@ -124,7 +127,7 @@ Lua for the mod, Node.js with built-in modules only for the server, plain HTML, 
 
 ```
 mod/factorio-dashboard/     the Factorio mod
-    control.lua             collects production, power, research, machine and enemy statistics, writes stats.json
+    control.lua             collects production, power, research, machine and enemy statistics, writes stats.json and recipes.json
     settings.lua            mod settings: update interval, idle machine checks
     info.json               mod name, version, dependencies
     changelog.txt           version history (shown in the in-game mod manager)
